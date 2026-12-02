@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {monthlyMovementDetails,monthlyJarPurchases,jarPurchase} from '../public/inventory-model.js';
+import {monthlyMovementDetails,monthlyJarPurchases,jarPurchase,receiptJarPurchase} from '../public/inventory-model.js';
 import {createTablePDF} from '../public/pdf-report.js';
 test('monthly detail includes income, production expenses and returns, excludes opening balances and other months',()=>{
  const lots=[{lot_id:1,name:'Amarillo',code:'A1',lot:'L1',category:'tinta'},{id:2,name:'Anilox',code:'H1',lot:'H2',category:'herramental'}];
@@ -44,4 +44,19 @@ test('purchase cost uses nominal kilograms independently of grams received or co
  assert.equal(result.total,1512.5);
  assert.equal(result.details.in[0].grams,3850);
  assert.equal(jarPurchase(movements[2]),null);
+});
+
+test('historical ink purchase rounds to nominal jars and honors captured counts and prices',()=>{
+ const receipt={id:1,lot_id:1,type:'in',category:'tinta',code:'A1',date:'2026-11-04',reason:'Compra',grams:4136,cost_kg:205};
+ assert.deepEqual(receiptJarPurchase(receipt),{capacity:4,count:1,price:205,unitCost:820,total:820,estimated:true});
+ assert.equal(receiptJarPurchase({...receipt,grams:8136}).total,1640);
+ assert.equal(receiptJarPurchase({...receipt,grams:10000,reason:'compra · Garrafones: 2 × 5000 g'}).count,2);
+ assert.equal(receiptJarPurchase({...receipt,purchase_kg:5,purchase_count:1,purchase_price_kg:210}).total,1050);
+ assert.equal(receiptJarPurchase({...receipt,cost_kg:null}),null);
+ assert.equal(receiptJarPurchase({...receipt,reason:'Devolución de compra'}),null);
+ assert.equal(receiptJarPurchase({...receipt,code:'MIX-PANTONE-10'}),null);
+ assert.equal(receiptJarPurchase({...receipt,category:'herramental'}),null);
+ const report=monthlyJarPurchases([receipt],[{id:1,category:'tinta'}],'2026-11');
+ assert.equal(report.total,820);
+ assert.equal(report.details.in[0].grams,4136);
 });

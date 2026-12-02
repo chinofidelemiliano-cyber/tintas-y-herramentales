@@ -52,7 +52,7 @@ export function monthlyMovementDetails(movements, lots, month, selectedLotIds = 
     const lot = byId.get(m.lot_id);
     const category = lot?.category || 'tinta';
     result[m.type].push({...m, name: lot?.name ?? m.name, code: lot?.code ?? m.code, lot: lot?.lot ?? m.lot,
-      unit: category === 'herramental' ? 'pzas' : 'g', value: m.grams * m.cost_kg / (category === 'herramental' ? 1 : 1000)});
+      category, unit: category === 'herramental' ? 'pzas' : 'g', value: m.grams * m.cost_kg / (category === 'herramental' ? 1 : 1000)});
   }
   for (const rows of Object.values(result)) rows.sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id);
   return result;
@@ -68,11 +68,28 @@ export function jarPurchase(movement) {
   return {capacity,count,price,unitCost,total:decimalMultiply(count,unitCost)};
 }
 
+export function receiptJarPurchase(movement) {
+  if (movement.type !== 'in' || movement.category !== 'tinta' || movement.order_id ||
+      movement.code?.startsWith('MIX-PANTONE-')) return null;
+  const recorded = jarPurchase(movement);
+  if (recorded) return recorded;
+  if (!/^compra(?:$|[^\p{L}])/iu.test((movement.reason || '').trim())) return null;
+  const grams = Number(movement.grams);
+  if (!Number.isFinite(grams) || grams <= 0) return null;
+  const capturedCount = /· Garrafones: ([1-9][0-9]*) (?:×|\[)/u.exec(movement.reason)?.[1];
+  const estimate = jarPurchase({
+    purchase_kg: 4,
+    purchase_count: capturedCount ? Number(capturedCount) : Math.max(1, Math.round(grams / 4000)),
+    purchase_price_kg: movement.cost_kg
+  });
+  return estimate && {...estimate, estimated: true};
+}
+
 export function monthlyJarPurchases(movements,lots,month) {
   const details=monthlyMovementDetails(movements,lots,month,lots.map(l=>l.lot_id??l.id));
   const byLot=new Map();
   for(const movement of details.in){
-    const purchase=jarPurchase(movement);
+    const purchase=receiptJarPurchase(movement);
     if(purchase)byLot.set(movement.lot_id,decimalSum([byLot.get(movement.lot_id)||0,purchase.total]));
   }
   return {details,byLot,total:decimalSum([...byLot.values()])};
