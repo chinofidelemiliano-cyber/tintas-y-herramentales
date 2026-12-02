@@ -1,3 +1,4 @@
+import {createProductionRecipePDF,stationFields} from './production-recipe-pdf.js';
 import {createExcelReport} from './excel-report.js';
 import {createTablePDF} from './pdf-report.js';
 
@@ -29,7 +30,7 @@ export function inkRecommendations(inks,days) {
  });
 }
 
-const stationFields={family:'Tipo de tinta',color:'Color',anilox:'Anilox',plate:'Placa / manga',th:'TH',sticky:'Sticky Back',blade:'Rasqueta',dryer:'Secador',distance:'Distancia',dr:'DR Roll',tray:'Charola'};
+
 const recipeFields={speed:'Velocidad',turnbar:'Volteador',laminate:'Laminado',blade:'Tipo de rasqueta',unwind:'Tensión desbobinador',rewind:'Tensión rebobinado',notes:'Instrucciones especiales'};
 function download(title,bytes,format='pdf'){
  const url=URL.createObjectURL(new Blob([bytes],{type:format==='xlsx'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf'}));
@@ -69,7 +70,7 @@ function regrindPDF(services){
    rows:data.map(item=>item.back),summary:signatures}]
  }));
 }
-export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
+export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
  const api=(operation,payload={})=>request({operation,...payload});
  let alertOnly=false;
  const fail=error=>toast(error.message);
@@ -311,7 +312,12 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
   root.onclick=event=>{if(event.target.closest('[data-plant-action=recipe]'))form.requestSubmit();};
  }
  async function recipe(args){
-  const {code,product,recipe:saved,anilox,order:source,reference}=await api('recipe',args);
+  const [{code,product,recipe:saved,anilox,order:source,reference},{items:supplies}]=await Promise.all([
+   api('recipe',args),recipeSupplies({operation:'list'})
+  ]);
+  const supplyLists=Object.keys(supplyKinds).map(kind=>`<datalist id="recipe-supply-${kind}">${supplies.filter(item=>item.kind===kind)
+   .map(item=>`<option value="${esc(item.code+' · '+item.name)}">${esc(n(item.balance)+' '+item.units+' en inventario')}</option>`).join('')}</datalist>`).join('');
+  const supplyAttribute=key=>Object.hasOwn(supplyKinds,key)?` list="recipe-supply-${key}" autocomplete="off"`:'';
   if(!code)throw Error('La orden no tiene NP.');
   const seeds=reference?.inks||source?.inks||[];
   const plan=source?.specifications?.production_plan;
@@ -333,10 +339,10 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
   top.crease ||= source?.specifications?.pleca||'';
   if(!top.notes&&reference?.colors_text)top.notes='Colores registrados sin posición: '+reference.colors_text;
   const topFields={product:'Producto',machine:'Prensa',pressman:'Prensista',die:'Suaje',crease:'Pleca',measure:'Medida',material:'Material',priority:'Prioridad',version:'Versión',...recipeFields};
-  show('Receta de producción',esc(code+(source?.folio?' · '+source.folio:'')),`<div class="form-grid">${reference?.folio?`<p class="form-hint full">Datos disponibles de la orden ${esc(reference.folio)}.</p>`:''}${Object.entries(topFields).map(([name,label])=>field(label,name,top[name]||'','text','maxlength="250"')).join('')}</div>
+  show('Receta de producción',esc(code+(source?.folio?' · '+source.folio:'')),`${supplyLists}<div class="form-grid">${reference?.folio?`<p class="form-hint full">Datos disponibles de la orden ${esc(reference.folio)}.</p>`:''}${Object.entries(topFields).map(([name,label])=>field(label,name,top[name]||'','text','maxlength="250"'+supplyAttribute(name))).join('')}</div>
    <h3>Estaciones</h3>${stations.map(station=>`<fieldset><legend>Estación ${station.slot}</legend><div class="form-grid">${Object.entries(stationFields).map(([name,label])=>
      name==='anilox'?select(label,'station_'+station.slot+'_'+name,[['','Sin asignar'],...anilox.map(ax=>[ax.code,`${ax.code} · ${ax.lpi} LPI · ${ax.bcm} BCM`])],station[name]):
-     field(label,'station_'+station.slot+'_'+name,station[name]||'','text','maxlength="100"')).join('')}</div></fieldset>`).join('')}
+     field(label,'station_'+station.slot+'_'+name,station[name]||'','text','maxlength="100"'+supplyAttribute(name))).join('')}</div></fieldset>`).join('')}
    <div class="actions">${button('Descargar receta PDF','recipe_pdf')}</div>`,mayEdit?'Guardar receta':'',async form=>{
     await api('save_catalog',{kind:'recipe',code,product,...(source?.id?{order_id:source.id}:{}),details:readRecipe(form)});toast('Receta guardada para '+code+'.');
    });
@@ -349,14 +355,9 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
   }
   dialog.querySelector('[data-plant-action=recipe_pdf]').onclick=()=>{
    const values=readRecipe(new FormData(dialog.querySelector('form')));
-   const head=['Estación',...Object.values(stationFields)];
-   const rows=values.stations.map(station=>[station.slot,...Object.keys(stationFields).map(key=>{
-    const ax=key==='anilox'?anilox.find(item=>item.code===station.anilox):null;
-    return ax?`${ax.code} · ${ax.lpi} LPI · ${ax.bcm} BCM`:station[key];
-   })]);
-   const notes=['NP '+code,source?.folio&&'Orden '+source.folio,...Object.entries(topFields).filter(([key])=>values[key]).map(([key,label])=>label+' · '+values[key])].filter(Boolean);
-   download('receta-'+code,createTablePDF({title:'Estándares de producción',notes,columns:cols(head,[44,62,69,88,68,44,58,60,48,57,45,45]),rows,
-    summary:'Muestra física __________________________     Encargado de producción __________________     Preprensa __________________     Prensista __________________     Calidad __________________'}));
+   download('receta-'+code,createProductionRecipePDF({
+    ...values,np:code,folio:source?.folio,date:source?.date,anilox:Object.fromEntries(anilox.map(item=>[item.code,item]))
+   }));
   };
  }
  ({stock,recetas:recipes,herramental:tools,anilox:tools}[view]||recipes)().catch(error=>{
@@ -437,4 +438,35 @@ export function mountProductionSemester(root,{request,show,toast,today,admin}){
  }
  form.onsubmit=event=>{event.preventDefault();refresh(Object.fromEntries(new FormData(form)));};
  refresh({year,semester:half});
+}
+
+const supplyKinds={sticky:'Sticky back',blade:'Rasqueta',tray:'Charola'};
+export function mountRecipeSupplies(root,{request,show,toast,mayEdit}){
+ async function render(){
+  root.innerHTML='<p class="notice">Cargando insumos…</p>';
+  try{
+   const {items}=await request({operation:'list'});
+   if(!root.isConnected)return;
+   root.innerHTML=`<div class="panel-heading"><div><h2>Inventario de insumos de receta</h2><p>Sticky back, rasquetas y charolas disponibles para elegir al llenar una receta.</p></div>
+    ${mayEdit?button('Nuevo insumo','add-supply'):''}</div>
+    ${table(['TIPO','CÓDIGO','NOMBRE','EXISTENCIA','ACCIONES'],items.map(item=>row([
+     supplyKinds[item.kind],item.code,item.name,n(item.balance)+' '+item.units
+    ],mayEdit?button('Editar','edit-supply',JSON.stringify([item.kind,item.code])):'—')))}
+    ${items.length?'':'<p class="notice">Cuando registres un insumo, aparecerá en la receta.</p>'}`;
+   root.onclick=e=>{
+    const target=e.target.closest('[data-plant-action]');if(!target||!mayEdit)return;
+    const item=target.dataset.value?items.find(entry=>JSON.stringify([entry.kind,entry.code])===target.dataset.value):null;
+    show(item?'Editar insumo':'Nuevo insumo',item?esc(item.code):'Inventario de insumos de receta',
+     `<div class="form-grid">${item?'':select('Tipo','kind',Object.entries(supplyKinds))+field('Código','code','','text','required maxlength="40"')}
+     ${field('Nombre','name',item?.name||'','text','required maxlength="150"')}
+     ${field('Unidad','units',item?.units||'pzas','text','required maxlength="20"')}
+     ${field('Existencia','balance',item?.balance??0,'number','required min="0" max="999999999999.999" step="0.001"')}
+     ${field('Motivo','reason','','text','required maxlength="250"')}</div>`,'Guardar',async form=>{
+      await request({operation:'save',...Object.fromEntries(form),...(item?{kind:item.kind,code:item.code,expected_updated_at:item.updated_at}:{})});
+      await render();toast('Insumo guardado.');
+     });
+   };
+  }catch(error){if(root.isConnected)root.textContent=error.message;}
+ }
+ render();
 }

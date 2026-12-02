@@ -1,5 +1,5 @@
 import {createExcelReport} from './excel-report.js';
-import {mountPlantControls,mountQuickCapture,mountProductionSemester} from './plant-controls.js';
+import {mountPlantControls,mountQuickCapture,mountProductionSemester,mountRecipeSupplies} from './plant-controls.js';
 import {mountInkPicker} from './ink-picker.js';
 import {productionTypes} from './production-type.js';
 import {createPreparationIndicator, preparationTiming, preparationState, preparationMinutesLabel, preparationWallTime, preparationCorrectionValues} from './preparation-workflow.js';
@@ -136,7 +136,7 @@ function renderWaitingAccount(){preparationEvents=null;preparationIndicator.clea
  installLogout();renderPendingAccount({main,access:accountAccess,getSettings:()=>settings,onAppearance:setAuthAppearance,onRefresh:load,onSignOut:()=>document.querySelector('#logout').click(),onVerify:()=>renderAuthScreen({main,cloud,getSettings:()=>settings,onAppearance:setAuthAppearance,onReady:load,phase:'verify',email:accountAccess.email})});
 }
 
-const navs=[['inventario','box','Inventario'],['movimientos','arrows','Ingresos y egresos'],['catalogo','grid','Catálogo'],['stock','box','Clasificación de tintas'],['herramental','tool','Suajes y reafiles'],['anilox','tool','Anilox'],['recetas','file','Recetas por NP'],['ordenes','file','Órdenes de producción'],['hojas','file','Órdenes para prensistas'],['historial','file','Historial por responsable'],['bitacora','clock','Bitácora privada de producción'],['preparacion','clock','Tiempos de preparación'],['captura-rapida','plus','Captura rápida privada'],['corte-semestral','calendar','Corte semestral de producción'],['incidencias','warning','Incidencias'],['cortes','calendar','Cortes mensuales'],['suajes','tool','Metros por suaje'],['plecas','tool','Metros por pleca'],['dispositivos','grid','Administrar dispositivos'],['configuracion','tool','Configuración'],['administracion','tool','Cuentas y seguridad']];
+const navs=[['inventario','box','Inventario'],['movimientos','arrows','Ingresos y egresos'],['catalogo','grid','Catálogo'],['stock','box','Clasificación de tintas'],['herramental','tool','Suajes y reafiles'],['anilox','tool','Anilox'],['insumos-receta','box','Insumos de receta'],['recetas','file','Recetas por NP'],['ordenes','file','Órdenes de producción'],['hojas','file','Órdenes para prensistas'],['historial','file','Historial por responsable'],['bitacora','clock','Bitácora privada de producción'],['preparacion','clock','Tiempos de preparación'],['captura-rapida','plus','Captura rápida privada'],['corte-semestral','calendar','Corte semestral de producción'],['incidencias','warning','Incidencias'],['cortes','calendar','Cortes mensuales'],['suajes','tool','Metros por suaje'],['plecas','tool','Metros por pleca'],['dispositivos','grid','Administrar dispositivos'],['configuracion','tool','Configuración'],['administracion','tool','Cuentas y seguridad']];
 function visibleNavs(){return navs.filter(n=>(cloud||!plantViews.includes(n[0]))&&allowedView(n[0],cloud?accountAccess:null));}
 function go(v){const available=visibleNavs();view=available.some(n=>n[0]===v)?v:(available[0]?.[0]||'inventario');query='';typeFilter='';providerFilter='';statusFilter='';page=1;closeMobileMenu();render();window.scrollTo({top:0,left:0,behavior:'auto'});}
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
@@ -157,11 +157,11 @@ function table(headers,rows){return `<div class="table-wrap"><table><thead><tr>$
 function pager(total,label='lotes'){const pages=Math.max(1,Math.ceil(total/perPage));page=Math.min(page,pages);let visible=Array.from({length:pages},(_,i)=>i+1).filter(n=>n===1||n===pages||Math.abs(n-page)<=1);return `<div class="table-footer"><span>Mostrando <b>${total?((page-1)*perPage+1):0}–${Math.min(total,page*perPage)}</b> de <b>${total}</b> ${label}</span><div class="pagination"><button class="page-btn" data-page="${page-1}" ${page===1?'disabled':''} aria-label="Página anterior">‹</button>${visible.map((n,i)=>`${i&&n-visible[i-1]>1?'<span>…</span>':''}<button class="page-btn ${n===page?'selected':''}" data-page="${n}">${n}</button>`).join('')}<button class="page-btn" data-page="${page+1}" ${page===pages?'disabled':''} aria-label="Página siguiente">›</button></div></div>`}
 function slice(rows){page=Math.min(page,Math.max(1,Math.ceil(rows.length/perPage)));return rows.slice((page-1)*perPage,page*perPage)}
 function monthInput(){return `<div class="month-control">${icon('calendar').replace('<svg ','<svg width="16" height="16" ')}<input type="month" id="month" aria-label="Mes" value="${month}"></div>`}
-const plantViews=['stock','herramental','anilox','recetas','captura-rapida','corte-semestral'];
+const plantViews=['stock','herramental','anilox','recetas','captura-rapida','corte-semestral','insumos-receta'];
 const plantView=()=>'<section id="plant-controls" class="panel"></section>';
 function bindPlant(view,order=null){
  mountPlantControls(order?modal:main.querySelector('#plant-controls'),{
-  request:payload=>payload.operation==='recipe'?cloud.recipeReference(payload):payload.operation==='forecast_parts'?cloud.forecastParts():cloud.plantControls(payload),aniloxCleaning:payload=>cloud.aniloxCleaning(payload),recordResharpen:payload=>cloud.recordResharpen(payload),show,toast,view,
+  request:payload=>payload.operation==='recipe'?cloud.recipeReference(payload):payload.operation==='forecast_parts'?cloud.forecastParts():cloud.plantControls(payload),aniloxCleaning:payload=>cloud.aniloxCleaning(payload),recordResharpen:payload=>cloud.recordResharpen(payload),recipeSupplies:payload=>cloud.recipeSupplies(payload),show,toast,view,
   mayEdit:can(view==='stock'?'catalog':'preparation_edit'),inkLots:data.lots,products:data.products,creases:creaseUsage(data.orders,data.products).groups,order
  });
 }
@@ -173,7 +173,7 @@ function rememberInventoryGroups(){
 function inventoryGroupAttributes(key){
  return `data-inventory-group="${esc(key)}" ${(inventoryOpenGroups.get(key)??settings.expandInventory)?'open':''}`;
 }
-function render(){if(!data)return;rememberInventoryGroups();if(!allowedView(view,cloud?accountAccess:null))view=visibleNavs()[0]?.[0]||'inventario';document.querySelector('#navigation').innerHTML=visibleNavs().map(([id,ic,label])=>`<a class="nav-item ${view===id?'active':''}" href="#${id}">${icon(ic)}${label}${id==='inventario'?`<span class="nav-badge">${data.lots.length}</span>`:''}</a>`).join('');document.querySelector('#breadcrumb').textContent=navs.find(n=>n[0]===view)[2];main.innerHTML=(readOnly?'<div class="notice"><strong>Vista previa del piloto.</strong> Puedes explorar las pantallas y exportar el inventario del PDF. Guardar movimientos, productos y órdenes requiere conectar la base de datos; aquí no se guardan cambios.</div>':'')+({'captura-rapida':plantView,'corte-semestral':plantView,stock:plantView,herramental:plantView,anilox:plantView,recetas:plantView,inventario:inventory,movimientos:movements,catalogo:catalog,ordenes:orders,hojas:pressSheetsView,bitacora:productionAuditView,historial:workHistoryView,preparacion:preparations,incidencias:incidents,cortes:cuts,suajes:dieUsageView,plecas:dieUsageView,configuracion:settingsView,dispositivos:devicesView,administracion:administrationView}[view])();bind();applyPreferences()}
+function render(){if(!data)return;rememberInventoryGroups();if(!allowedView(view,cloud?accountAccess:null))view=visibleNavs()[0]?.[0]||'inventario';document.querySelector('#navigation').innerHTML=visibleNavs().map(([id,ic,label])=>`<a class="nav-item ${view===id?'active':''}" href="#${id}">${icon(ic)}${label}${id==='inventario'?`<span class="nav-badge">${data.lots.length}</span>`:''}</a>`).join('');document.querySelector('#breadcrumb').textContent=navs.find(n=>n[0]===view)[2];main.innerHTML=(readOnly?'<div class="notice"><strong>Vista previa del piloto.</strong> Puedes explorar las pantallas y exportar el inventario del PDF. Guardar movimientos, productos y órdenes requiere conectar la base de datos; aquí no se guardan cambios.</div>':'')+({'insumos-receta':plantView,'captura-rapida':plantView,'corte-semestral':plantView,stock:plantView,herramental:plantView,anilox:plantView,recetas:plantView,inventario:inventory,movimientos:movements,catalogo:catalog,ordenes:orders,hojas:pressSheetsView,bitacora:productionAuditView,historial:workHistoryView,preparacion:preparations,incidencias:incidents,cortes:cuts,suajes:dieUsageView,plecas:dieUsageView,configuracion:settingsView,dispositivos:devicesView,administracion:administrationView}[view])();bind();applyPreferences()}
 function pdfStyleControls(opts){
  const p=settings.pdfStyle;
  const bool=(key,label)=>`<label class="field full"><span><input class="inline-checkbox" name="pdf_${key}" type="checkbox" ${p[key]?'checked':''}> ${label}</span></label>`;
@@ -539,6 +539,9 @@ function bind(){
  });
  else if(cloud&&view==='corte-semestral')mountProductionSemester(main.querySelector('#plant-controls'),{
   request:payload=>cloud.productionSemester(payload),show,toast,today:data.today,admin:accountAccess.is_admin
+ });
+ else if(cloud&&view==='insumos-receta')mountRecipeSupplies(main.querySelector('#plant-controls'),{
+  request:payload=>cloud.recipeSupplies(payload),show,toast,mayEdit:can('catalog')
  });
  else if(plantViews.includes(view)&&cloud)bindPlant(view);
  main.querySelectorAll('[data-plant-recipe]').forEach(button=>button.onclick=()=>{

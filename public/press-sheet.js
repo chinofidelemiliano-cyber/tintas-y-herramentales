@@ -1,3 +1,4 @@
+import {createProductionRecipePDF,mergeProductionRecipe} from './production-recipe-pdf.js';
 import {effectivePriority} from './capture-planning.js';
 import {rewindBoard,bindRewind} from './rewind-ui.js';
 import {pauseLabels} from './finishing-model.js';
@@ -8,11 +9,42 @@ import {setTimeSettings,formatTimestamp} from './time.js';
 import {formatQuantity} from './quantity.js';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=new URLSearchParams(location.hash.slice(1)).get('key')||'',queueMode=/^(pq|rq)_/.test(key),local=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&!new URLSearchParams(location.search).has('cloud');
+const recipesMode=!local&&/^pq_/.test(key)&&new URLSearchParams(location.hash.slice(1)).get('view')==='recipes';
 let config,sheet,queue,dirty=false,busy=false,received=performance.now();const draftKey='production-bobina-'+key.slice(-16);let drafts={};try{drafts=JSON.parse(localStorage.getItem(draftKey)||'{}');}catch{}
 const clock=seconds=>{const n=Math.max(0,Math.floor(seconds||0));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':');};
 async function api(operation,extra={}){const value=await operatorRequest(key,queueMode?'queue':'sheet',{operation,...extra});if(value.workflow_version!==4)throw Error('Falta activar perfiles: ejecuta supabase/operator-profiles.sql.');return value;}
 
-function renderQueue(){const rewind=queue.stage==='rewind';document.title=rewind?'Cola de rebobinado':'Cola de producción';$('.toolbar strong').textContent=rewind?'Rebobinado y empaque':'Producción · Prensistas';for(const id of ['save-sheet','pdf-sheet','print-sheet'])$('#'+id).hidden=true;$('#sheet-message').textContent='Se actualiza cada 15 segundos. Solo órdenes pendientes de esta etapa.';$('#press-sheet').innerHTML=`<section class="workboard"><h1>${esc(queue.actor?.name||'')} · ${rewind?'Rebobinado pendiente':'Mis órdenes abiertas'}</h1><div class="queue-grid">${queue.sheets.map(s=>{const rows=s.bobinas||[],done=rows.filter(b=>rewind?b.rewound_at:b.produced_at).length,ready=rewind?rows.filter(b=>b.produced_at).length:rows.length;return `<article class="work-card"><span class="work-tag">${esc(s.source.machine)}</span><h2>${esc(s.source.folio)}</h2><p>${esc(s.source.np)} · ${esc(s.source.product)}<br>Entrega: ${esc(s.source.production_plan?.required_date||'Pendiente')} · Prioridad: ${esc(effectivePriority(s.source.production_plan||{}))}</p><strong>${esc(formatQuantity(s.source.planned_meters))} m</strong><progress value="${done}" max="${Math.max(1,ready)}"></progress><p>${done} / ${ready} bobinas ${rewind?'rebobinadas':'producidas'}</p>${s.needs_claim?'<small>Lista para iniciar rebobinado</small>':''}<a class="primary work-link" href="/hoja-prensista.html#key=${s.access_key}&queue=${key}">Abrir ${rewind?'rebobinado':'producción'} →</a></article>`;}).join('')||'<p>No hay órdenes pendientes. Las finalizadas se conservan en el perfil.</p>'}</div></section>`;}
+async function downloadRecipe(button){
+ button.disabled=true;
+ const viewer=button.dataset.mode==='view'?window.open('about:blank','_blank'):null;
+ if(viewer)viewer.opener=null;
+ try{
+  const value=await api('recipe',{sheet_id:Number(button.dataset.recipe)});
+  const recipe=mergeProductionRecipe(value);
+  const url=URL.createObjectURL(new Blob([createProductionRecipePDF(recipe)],{type:'application/pdf'}));
+  if(viewer&&!viewer.closed){
+   viewer.location.replace(url);
+   setTimeout(()=>URL.revokeObjectURL(url),300000);
+  }else{
+   const link=document.createElement('a');
+   link.href=url;link.download='receta-'+(recipe.folio||recipe.np||'produccion')+'.pdf';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),10000);
+  }
+ }catch(error){viewer?.close();$('#sheet-message').textContent=error.message;}
+ finally{button.disabled=false;}
+}
+function renderRecipes(){
+ document.title='Recetas para prensistas';
+ $('.toolbar strong').textContent='Recetas para prensistas';
+ for(const id of ['save-sheet','pdf-sheet','print-sheet'])$('#'+id).hidden=true;
+ $('#sheet-message').textContent='Las órdenes aparecen al finalizar su preparación. Actualización automática cada 15 segundos.';
+ const root=$('#press-sheet');
+ root.innerHTML=`<section class="workboard"><h1>${esc(queue.actor?.name||'')} · Recetas disponibles</h1><div class="queue-grid">
+ ${queue.sheets.map(sheet=>`<article class="work-card"><span class="work-tag">${esc(sheet.source.machine)}</span><h2>${esc(sheet.source.folio)}</h2>
+ <p>${esc(sheet.source.np)} · ${esc(sheet.source.product)}</p><button type="button" class="primary work-link" data-recipe="${sheet.id}" data-mode="view">Ver receta PDF</button><button type="button" class="work-link" data-recipe="${sheet.id}">Descargar PDF</button></article>`).join('')||'<p>No hay órdenes preparadas pendientes para tu perfil.</p>'}</div></section>`;
+ for(const button of root.querySelectorAll('[data-recipe]'))button.onclick=()=>downloadRecipe(button);
+}
+function renderQueue(){if(recipesMode){renderRecipes();return;}const rewind=queue.stage==='rewind';document.title=rewind?'Cola de rebobinado':'Cola de producción';$('.toolbar strong').textContent=rewind?'Rebobinado y empaque':'Producción · Prensistas';for(const id of ['save-sheet','pdf-sheet','print-sheet'])$('#'+id).hidden=true;$('#sheet-message').textContent='Se actualiza cada 15 segundos. Solo órdenes pendientes de esta etapa.';$('#press-sheet').innerHTML=`<section class="workboard"><h1>${esc(queue.actor?.name||'')} · ${rewind?'Rebobinado pendiente':'Mis órdenes abiertas'}</h1><div class="queue-grid">${queue.sheets.map(s=>{const rows=s.bobinas||[],done=rows.filter(b=>rewind?b.rewound_at:b.produced_at).length,ready=rewind?rows.filter(b=>b.produced_at).length:rows.length;return `<article class="work-card"><span class="work-tag">${esc(s.source.machine)}</span><h2>${esc(s.source.folio)}</h2><p>${esc(s.source.np)} · ${esc(s.source.product)}<br>Entrega: ${esc(s.source.production_plan?.required_date||'Pendiente')} · Prioridad: ${esc(effectivePriority(s.source.production_plan||{}))}</p><strong>${esc(formatQuantity(s.source.planned_meters))} m</strong><progress value="${done}" max="${Math.max(1,ready)}"></progress><p>${done} / ${ready} bobinas ${rewind?'rebobinadas':'producidas'}</p>${s.needs_claim?'<small>Lista para iniciar rebobinado</small>':''}<a class="primary work-link" href="/hoja-prensista.html#key=${s.access_key}&queue=${key}">Abrir ${rewind?'rebobinado':'producción'} →</a></article>`;}).join('')||'<p>No hay órdenes pendientes. Las finalizadas se conservan en el perfil.</p>'}</div></section>`;}
 function fields(){return normalizePressFields(Object.fromEntries([...document.querySelectorAll('[data-sheet-field]')].map(el=>[el.dataset.sheetField,el.value])));}
 function printValues(){for(const input of document.querySelectorAll('[data-sheet-field]'))input.nextElementSibling.textContent=input.value;}
 const locked=()=>sheet.stage==='rewind'&&sheet.rewind_closed||sheet.needs_claim||sheet.cancelled||sheet.closed||(sheet.stage==='production'&&sheet.production_closed)||(sheet.stage==='rewind'&&!sheet.rewind_ready);
