@@ -1,3 +1,4 @@
+import {createExcelReport} from './excel-report.js';
 import {createTablePDF} from './pdf-report.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -30,10 +31,10 @@ export function inkRecommendations(inks,days) {
 
 const stationFields={family:'Tipo de tinta',color:'Color',anilox:'Anilox',plate:'Placa / manga',th:'TH',sticky:'Sticky Back',blade:'Rasqueta',dryer:'Secador',distance:'Distancia',dr:'DR Roll',tray:'Charola'};
 const recipeFields={speed:'Velocidad',turnbar:'Volteador',laminate:'Laminado',blade:'Tipo de rasqueta',unwind:'Tensión desbobinador',rewind:'Tensión rebobinado',notes:'Instrucciones especiales'};
-function download(title,pdf){
- const url=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));
+function download(title,bytes,format='pdf'){
+ const url=URL.createObjectURL(new Blob([bytes],{type:format==='xlsx'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf'}));
  const anchor=document.createElement('a');
- anchor.href=url;anchor.download=title+'.pdf';anchor.click();
+ anchor.href=url;anchor.download=title+'.'+format;anchor.click();
  setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 export function supplyEmail(items){
@@ -415,12 +416,19 @@ export function mountProductionSemester(root,{request,show,toast,today,admin}){
    const total=key=>withTime.reduce((sum,item)=>sum+Number(item.metrics?.[key]??0),0);
    const summary=`${records.length} corridas · ${withTime.length} con tiempo medido · ${min(total('net_seconds'))} min efectivos`;
    result.innerHTML=`<p class="notice">${esc(report.starts_on)} a ${esc(report.ends_on)} · ${report.closed?'Corte guardado':'Vista previa'} · ${esc(summary)}</p>
-    <div class="toolbar">${records.length?button('Descargar PDF','pdf'):''}${admin&&report.can_close&&!report.closed&&records.length?button('Guardar corte definitivo','close'):''}</div>
+    <div class="toolbar">${records.length?button('Descargar PDF','pdf')+button('Exportar Excel','excel'):''}${admin&&report.can_close&&!report.closed&&records.length?button('Guardar corte definitivo','close'):''}</div>
     ${records.length?table(headers,rows(records).map(values=>row(values))):'<p class="notice">No hay corridas concluidas en este semestre.</p>'}`;
-   result.querySelector('[data-plant-action=pdf]')?.addEventListener('click',()=>download('corte-produccion-'+report.starts_on,createTablePDF({
+   const exportCut=excel=>download('corte-produccion-'+report.starts_on,(excel?createExcelReport:createTablePDF)({
     title:'Corte semestral de producción',notes:[report.starts_on+' a '+report.ends_on,report.closed?'Corte guardado':'Vista previa'],
-    columns:cols(headers,[78,102,75,116,75,75,75,70]),rows:rows(records),summary
-   })));
+    columns:cols(headers,[78,102,75,116,75,75,75,70]),rows:excel?records.map(record=>{
+     const m=record.metrics||{};
+     const mins=seconds=>seconds==null?'':Number(seconds)/60;
+     return [new Date(record.report_date+'T00:00:00Z'),record.folio,record.np,record.responsible_name,mins(m.gross_seconds),mins(m.net_seconds),
+      m.gross_seconds!=null&&m.net_seconds!=null?mins(Math.max(0,m.gross_seconds-m.net_seconds)):'',m.actual_meters==null?'':Number(m.actual_meters)];
+    }):rows(records),summary
+   }),excel?'xlsx':'pdf');
+   result.querySelector('[data-plant-action=pdf]')?.addEventListener('click',()=>exportCut(false));
+   result.querySelector('[data-plant-action=excel]')?.addEventListener('click',()=>exportCut(true));
    result.querySelector('[data-plant-action=close]')?.addEventListener('click',()=>show('Guardar corte definitivo',esc(report.starts_on+' a '+report.ends_on),
     '<p>Se guardará una copia de los tiempos de producción de este semestre.</p>','Guardar corte',async()=>{
      await request({operation:'close',...values});await refresh(values);toast('Corte semestral guardado.');

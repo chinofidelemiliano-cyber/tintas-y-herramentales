@@ -218,7 +218,7 @@ const finishing=createFinishing({db,one,all,run,fail,operators,today});
 function orderClock(b){
  const row=one('SELECT * FROM orders WHERE id=?',Number(b.id));if(!row||row.status==='cancelled')fail('Orden no encontrada o cancelada.');
  if(b.operation==='start'){if(row.ended_at)fail('La orden ya finalizó.');run('UPDATE orders SET started_at=coalesce(started_at,?) WHERE id=?',new Date().toISOString(),row.id);}
- else if(b.operation==='finish'){if(one("SELECT id FROM pantone_requests WHERE order_id=? AND status='pending'",row.id))fail('Completa las solicitudes de Pantone antes de finalizar la preparación.');if(!row.started_at)fail('Primero inicia la orden.');run('UPDATE orders SET ended_at=coalesce(ended_at,?) WHERE id=?',new Date().toISOString(),row.id);}
+ else if(b.operation==='finish'){if(!row.started_at)fail('Primero inicia la orden.');run('UPDATE orders SET ended_at=coalesce(ended_at,?) WHERE id=?',new Date().toISOString(),row.id);}
  else fail('Acción de cronómetro no válida.');
  return {...one('SELECT id,started_at,ended_at FROM orders WHERE id=?',row.id),...(b.operation==='finish'?{press_sheet:pressSheets({operation:'generate',order_id:row.id,profile:b.profile})}:{})};
 }
