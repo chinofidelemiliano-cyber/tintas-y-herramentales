@@ -1,4 +1,4 @@
-import {decimalDifference,decimalSum} from './quantity.js';
+import {decimalDifference,decimalSum,decimalMultiply} from './quantity.js';
 // Legacy code was joined to the preceding name in the original PDF extraction.
 const aliases = { UIAPP50EP021ID: 'APP50EP021ID' };
 export function canonicalCode(code) {
@@ -56,4 +56,24 @@ export function monthlyMovementDetails(movements, lots, month, selectedLotIds = 
   }
   for (const rows of Object.values(result)) rows.sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id);
   return result;
+}
+
+export function jarPurchase(movement) {
+  const capacity = Number(movement.purchase_kg);
+  const count = Number(movement.purchase_count);
+  const price = Number(movement.purchase_price_kg);
+  if (![4,5].includes(capacity) || !Number.isSafeInteger(count) || count < 1 ||
+      movement.purchase_price_kg == null || movement.purchase_price_kg === '' || !Number.isFinite(price) || price < 0) return null;
+  const unitCost = decimalMultiply(capacity,price);
+  return {capacity,count,price,unitCost,total:decimalMultiply(count,unitCost)};
+}
+
+export function monthlyJarPurchases(movements,lots,month) {
+  const details=monthlyMovementDetails(movements,lots,month,lots.map(l=>l.lot_id??l.id));
+  const byLot=new Map();
+  for(const movement of details.in){
+    const purchase=jarPurchase(movement);
+    if(purchase)byLot.set(movement.lot_id,decimalSum([byLot.get(movement.lot_id)||0,purchase.total]));
+  }
+  return {details,byLot,total:decimalSum([...byLot.values()])};
 }

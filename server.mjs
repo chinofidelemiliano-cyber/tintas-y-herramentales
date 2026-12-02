@@ -38,6 +38,9 @@ for(const [column,type] of Object.entries({timer_mode:'INTEGER NOT NULL DEFAULT 
 for (const [column, definition] of Object.entries({maximum:'REAL NOT NULL DEFAULT 0',shelf_days:'INTEGER NOT NULL DEFAULT 365',cost_kg:'REAL NOT NULL DEFAULT 0',container_grams:'REAL NOT NULL DEFAULT 4000'})) {
   if (!db.prepare('PRAGMA table_info(products)').all().some(c => c.name === column)) db.exec(`ALTER TABLE products ADD COLUMN ${column} ${definition}`);
 }
+for (const [column, definition] of Object.entries({purchase_kg:'INTEGER',purchase_count:'INTEGER',purchase_price_kg:'REAL'})) {
+  if (!db.prepare('PRAGMA table_info(movements)').all().some(c => c.name === column)) db.exec(`ALTER TABLE movements ADD COLUMN ${column} ${definition}`);
+}
 const all = (q, ...p) => db.prepare(q).all(...p);
 const one = (q, ...p) => db.prepare(q).get(...p);
 const run = (q, ...p) => db.prepare(q).run(...p);
@@ -329,8 +332,19 @@ function move(b) {
   else fail('Tipo de movimiento no válido.');
   if(!l) fail('Lote no encontrado.');
   if(b.type==='out' && l.grams<grams) fail('Existencia insuficiente en este lote.');
+  let capacity=null,count=null,price=null;
+  if(b.purchase_kg!=null && b.purchase_kg!==''){
+    const ink=one('SELECT category,code FROM products WHERE id=?',l.product_id);
+    if(b.type!=='in'||ink.category!=='tinta'||ink.code.startsWith('MIX-PANTONE-')) fail('La presentación nominal solo aplica a compras de tinta.');
+    if(!['4','5'].includes(String(b.purchase_kg))||!/^[1-9][0-9]{0,5}$/.test(String(b.purchase_count))) fail('Selecciona garrafones de 4 o 5 kg y captura cuántos compraste.');
+    capacity=Number(b.purchase_kg);
+    count=Number(b.purchase_count);
+    const enteredPrice=b.purchase_price_kg;
+    if(enteredPrice!=null&&enteredPrice!==''&&!/^[0-9]{1,9}([.][0-9]{1,4})?$/.test(String(enteredPrice))) fail('Captura un precio por kg válido.');
+    price=number(enteredPrice==null||enteredPrice===''?l.cost_kg:enteredPrice,'Precio por kg');
+  }
   run('UPDATE lots SET grams=? WHERE id=?',decimalSum([l.grams,b.type==='in'?grams:-grams]),l.id);
-  run('INSERT INTO movements(lot_id,type,grams,cost_kg,date,reason) VALUES(?,?,?,?,?,?)',l.id,b.type,grams,l.cost_kg,d,reason);
+  run('INSERT INTO movements(lot_id,type,grams,cost_kg,date,reason,purchase_kg,purchase_count,purchase_price_kg) VALUES(?,?,?,?,?,?,?,?,?)',l.id,b.type,grams,l.cost_kg,d,reason,capacity,count,price);
 }
 function createOrder(b, existingId=null) {
   const existing=existingId?one('SELECT * FROM orders WHERE id=?',existingId):null;
