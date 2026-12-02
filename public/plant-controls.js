@@ -395,11 +395,22 @@ export function mountQuickCapture(root,{request,toast,onSaved}){
 }
 
 export function mountProductionSemester(root,{request,show,toast,today,admin}){
- const year=today.slice(0,4),half=Number(today.slice(5,7))<=6?'1':'2';
- root.innerHTML=`<div class="panel-heading"><div><h2>Corte semestral de producción</h2><p>Tiempos de corridas concluidas en el período, en minutos.</p></div></div>
-  <form class="toolbar">${field('Año','year',year,'number','required min="2000" max="2100"')}${select('Semestre','semester',[['1','Enero a junio'],['2','Julio a diciembre']],half)}
-  <button class="btn">Consultar</button></form><div id="semester-result"></div>`;
+ const year=today.slice(0,4), currentMonth=Number(today.slice(5,7));
+ const durations=[[1,'Mensual'],[2,'Bimestral'],[3,'Trimestral'],[4,'Cuatrimestral'],[6,'Semestral'],[12,'Anual']];
+ const monthLabels=Array.from({length:12},(_,index)=>new Intl.DateTimeFormat('es-MX',{month:'long',timeZone:'UTC'}).format(Date.UTC(2026,index,1)));
+ root.innerHTML=`<div class="panel-heading"><div><h2>Cortes de producción</h2><p>Tiempos de corridas concluidas en el período, en minutos.</p></div></div>
+  <form class="toolbar">${field('Año','year',year,'number','required min="2000" max="2100"')}${select('Tipo de corte','months',durations,6)}
+  ${select('Período','start_month',[],null)}<button class="btn">Consultar</button></form><div id="semester-result"></div>`;
  const form=root.querySelector('form'),result=root.querySelector('#semester-result');
+ function periodOptions(month){
+  const size=Number(form.elements.months.value);
+  const periods=Array.from({length:12/size},(_,index)=>{
+   const start=index*size;
+   const from=monthLabels[start],label=from[0].toUpperCase()+from.slice(1);
+   return [start+1,size===1?label:label+' a '+monthLabels[start+size-1]];
+  });
+  form.elements.start_month.innerHTML=options(periods,Math.floor((month-1)/size)*size+1);
+ }
  const min=seconds=>seconds==null?'—':n(Number(seconds)/60);
  const headers=['FECHA','ORDEN','NP','RESPONSABLE','TOTAL (min)','EFECTIVO (min)','PAROS (min)','METROS'];
  const rows=records=>records.map(r=>{
@@ -413,14 +424,15 @@ export function mountProductionSemester(root,{request,show,toast,today,admin}){
   try{
    const report=await request({operation:'get',...values});
    if(current!==requestVersion||!result.isConnected)return;
+   const title='Corte '+durations.find(([size])=>size===Number(values.months))[1].toLowerCase()+' de producción';
    const records=report.records,withTime=records.filter(item=>item.metrics?.net_seconds!=null);
    const total=key=>withTime.reduce((sum,item)=>sum+Number(item.metrics?.[key]??0),0);
    const summary=`${records.length} corridas · ${withTime.length} con tiempo medido · ${min(total('net_seconds'))} min efectivos`;
    result.innerHTML=`<p class="notice">${esc(report.starts_on)} a ${esc(report.ends_on)} · ${report.closed?'Corte guardado':'Vista previa'} · ${esc(summary)}</p>
     <div class="toolbar">${records.length?button('Descargar PDF','pdf')+button('Exportar Excel','excel'):''}${admin&&report.can_close&&!report.closed&&records.length?button('Guardar corte definitivo','close'):''}</div>
-    ${records.length?table(headers,rows(records).map(values=>row(values))):'<p class="notice">No hay corridas concluidas en este semestre.</p>'}`;
-   const exportCut=excel=>download('corte-produccion-'+report.starts_on,(excel?createExcelReport:createTablePDF)({
-    title:'Corte semestral de producción',notes:[report.starts_on+' a '+report.ends_on,report.closed?'Corte guardado':'Vista previa'],
+    ${records.length?table(headers,rows(records).map(values=>row(values))):'<p class="notice">No hay corridas concluidas en este período.</p>'}`;
+   const exportCut=excel=>download('corte-produccion-'+values.months+'m-'+report.starts_on,(excel?createExcelReport:createTablePDF)({
+    title,notes:[report.starts_on+' a '+report.ends_on,report.closed?'Corte guardado':'Vista previa'],
     columns:cols(headers,[78,102,75,116,75,75,75,70]),rows:excel?records.map(record=>{
      const m=record.metrics||{};
      const mins=seconds=>seconds==null?'':Number(seconds)/60;
@@ -431,13 +443,16 @@ export function mountProductionSemester(root,{request,show,toast,today,admin}){
    result.querySelector('[data-plant-action=pdf]')?.addEventListener('click',()=>exportCut(false));
    result.querySelector('[data-plant-action=excel]')?.addEventListener('click',()=>exportCut(true));
    result.querySelector('[data-plant-action=close]')?.addEventListener('click',()=>show('Guardar corte definitivo',esc(report.starts_on+' a '+report.ends_on),
-    '<p>Se guardará una copia de los tiempos de producción de este semestre.</p>','Guardar corte',async()=>{
-     await request({operation:'close',...values});await refresh(values);toast('Corte semestral guardado.');
+    '<p>Se guardará una copia de los tiempos de producción de este período.</p>','Guardar corte',async()=>{
+     await request({operation:'close',...values});await refresh(values);toast('Corte de producción guardado.');
     }));
   }catch(error){if(current===requestVersion)result.textContent=error.message;}
  }
- form.onsubmit=event=>{event.preventDefault();refresh(Object.fromEntries(new FormData(form)));};
- refresh({year,semester:half});
+ const read=()=>Object.fromEntries(new FormData(form));
+ form.elements.months.onchange=()=>periodOptions(Number(form.elements.start_month.value)||currentMonth);
+ form.onsubmit=event=>{event.preventDefault();refresh(read());};
+ periodOptions(currentMonth);
+ refresh(read());
 }
 
 const supplyKinds={sticky:'Sticky back',blade:'Rasqueta',tray:'Charola'};

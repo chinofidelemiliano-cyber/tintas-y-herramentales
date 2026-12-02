@@ -289,6 +289,28 @@ assert.equal(archivedSemester.closed,true);
 assert.ok(archivedSemester.records.length);
 assert.deepEqual((await rpc('production_semester',{operation:'get',year:2026,semester:1})).records,archivedSemester.records);
 await assert.rejects(rpc('production_semester',{operation:'close',year:2100,semester:2}),/curso/);
+await db.exec('reset role');
+const periodMigration=readFileSync(new URL('../supabase/production-periods.sql',import.meta.url),'utf8');
+await db.exec(periodMigration);
+await db.exec(periodMigration);
+await user(a);
+assert.deepEqual((await rpc('production_semester',{operation:'get',year:2026,months:6,start_month:1})).records,archivedSemester.records);
+for (const [months,start_month,starts_on,ends_on] of [
+ [1,2,'2024-02-01','2024-02-29'],[2,11,'2026-11-01','2026-12-31'],
+ [3,10,'2026-10-01','2026-12-31'],[4,5,'2026-05-01','2026-08-31'],[12,1,'2026-01-01','2026-12-31']
+]) {
+ const report=await rpc('production_semester',{operation:'get',year:Number(starts_on.slice(0,4)),months,start_month});
+ assert.equal(report.starts_on,starts_on);
+ assert.equal(report.ends_on,ends_on);
+}
+const june={year:2026,months:1,start_month:6};
+const savedJune=await rpc('production_semester',{operation:'close',...june});
+assert.equal(savedJune.closed,true);
+assert.ok(savedJune.records.length);
+assert.deepEqual((await rpc('production_semester',{operation:'get',...june})).records,savedJune.records);
+assert.equal((await rpc('production_semester',{operation:'get',year:2026,months:2,start_month:5})).closed,false);
+await assert.rejects(rpc('production_semester',{operation:'get',year:2026,months:3,start_month:2}),/calendario/);
+await assert.rejects(rpc('production_semester',{operation:'close',year:2100,months:1,start_month:1}),/curso/);
 const forecastParts=(await db.query('select public.prisma_forecast_parts() as result')).rows[0].result;
 assert.ok(forecastParts.parts.length>0);
 const otherDie=catalog.dies.find(item=>item.code!==die.code);
