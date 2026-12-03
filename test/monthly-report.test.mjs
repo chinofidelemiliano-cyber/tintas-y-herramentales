@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {monthlyMovementDetails,monthlyJarPurchases,jarPurchase,receiptJarPurchase} from '../public/inventory-model.js';
+import {monthlyMovementDetails,monthlyJarPurchases,jarPurchase,receiptJarPurchase,monthlyInkLots,inkStockValue} from '../public/inventory-model.js';
 import {createTablePDF} from '../public/pdf-report.js';
 test('monthly detail includes income, production expenses and returns, excludes opening balances and other months',()=>{
  const lots=[{lot_id:1,name:'Amarillo',code:'A1',lot:'L1',category:'tinta'},{id:2,name:'Anilox',code:'H1',lot:'H2',category:'herramental'}];
@@ -59,4 +59,18 @@ test('historical ink purchase rounds to nominal jars and honors captured counts 
  const report=monthlyJarPurchases([receipt],[{id:1,category:'tinta'}],'2026-11');
  assert.equal(report.total,820);
  assert.equal(report.details.in[0].grams,4136);
+});
+
+test('monthly ink inventory excludes tooling and values the ending balance at the lot price',()=>{
+ const lots=monthlyInkLots([
+  {id:1,category:'tinta',closing:4136,cost_kg:205},
+  {id:2,category:'herramental',closing:5,cost_kg:100},
+  {id:3,category:'tinta',closing:0},
+  {id:4,category:'tinta',closing:0,outgoing:300}
+ ]);
+ assert.deepEqual(lots.map(lot=>lot.id),[1,4]);
+ assert.equal(inkStockValue(lots[0].closing,lots[0].cost_kg),847.88);
+ assert.equal(inkStockValue(0,null),null);
+ const movements=[{id:1,lot_id:2,type:'in',date:'2026-11-01',grams:2,cost_kg:100}];
+ assert.deepEqual(monthlyJarPurchases(movements,lots,'2026-11').details.in,[]);
 });

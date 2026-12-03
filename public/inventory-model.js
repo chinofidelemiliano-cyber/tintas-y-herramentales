@@ -85,6 +85,15 @@ export function receiptJarPurchase(movement) {
   return estimate && {...estimate, estimated: true};
 }
 
+export function monthlyInkLots(lots) {
+  return lots.filter(lot=>lot.category==='tinta'&&(lot.opening||lot.incoming||lot.outgoing||lot.closing));
+}
+
+export function inkStockValue(grams,pricePerKg) {
+  if (pricePerKg == null || pricePerKg === '' || !Number.isFinite(Number(pricePerKg))) return null;
+  return decimalMultiply(grams,pricePerKg)/1000;
+}
+
 export function monthlyJarPurchases(movements,lots,month) {
   const details=monthlyMovementDetails(movements,lots,month,lots.map(l=>l.lot_id??l.id));
   const byLot=new Map();
