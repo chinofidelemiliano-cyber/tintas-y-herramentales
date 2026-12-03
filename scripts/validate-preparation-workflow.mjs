@@ -438,5 +438,19 @@ assert.equal((await loadReceiptPhoto(inkLot.id)).photo,photo);
 assert.deepEqual(await loadReceiptPhoto(inkLot.id+100000,photographed.id),{});
 await db.exec('reset role;set role anon');
 await assert.rejects(loadReceiptPhoto(inkLot.id),/permission denied/);
+await db.exec('reset role');
+const inkCodeMigration=readFileSync(new URL('../supabase/internal-ink-codes.sql',import.meta.url),'utf8');
+await db.exec(inkCodeMigration);
+await db.exec(inkCodeMigration);
+const inkCodeCounts=(await db.query("select count(*)::int as total,count(distinct internal_code)::int as unique_codes from public.prisma_products where category='tinta'")).rows[0];
+assert.equal(inkCodeCounts.total,inkCodeCounts.unique_codes);
+const createInkCode=async (code,name,category='tinta')=>(await db.query(
+ "insert into public.prisma_products(code,name,provider,kind,category) values($1,$2,'Graphic','Agua',$3) returning internal_code", [code,name,category]
+)).rows[0].internal_code;
+assert.match(await createInkCode('TEST-INK-ID-1','Amarillo'),/^IDGRPAMA(?:-[0-9]+)?$/);
+assert.match(await createInkCode('TEST-INK-ID-2','Amarillo'),/^IDGRPAMA-[0-9]+$/);
+assert.equal(await createInkCode('TEST-TOOL-ID','Suaje','herramental'),null);
+await user(a);
+assert.ok((await purchaseState()).products.find(p=>p.code==='TEST-INK-ID-1').internal_code);
 console.log('Validado: preparación, clasificación, reservas, maestros de planta, reafile, avisos diarios y recetas por NP.');
 await db.close();
