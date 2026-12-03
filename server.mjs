@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,code TEXT NOT NULL UN
 CREATE TABLE IF NOT EXISTS lots(id INTEGER PRIMARY KEY,product_id INTEGER NOT NULL REFERENCES products(id),lot TEXT NOT NULL,entry_date TEXT NOT NULL,shelf_days INTEGER NOT NULL,cost_kg REAL NOT NULL,grams REAL NOT NULL,UNIQUE(product_id,lot));
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,folio TEXT NOT NULL UNIQUE,client TEXT NOT NULL,date TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'confirmed');
 CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,lot_id INTEGER NOT NULL REFERENCES lots(id),type TEXT NOT NULL,grams REAL NOT NULL,cost_kg REAL NOT NULL,date TEXT NOT NULL,reason TEXT NOT NULL,order_id INTEGER REFERENCES orders(id));
+CREATE TABLE IF NOT EXISTS receipt_photos(movement_id INTEGER PRIMARY KEY REFERENCES movements(id) ON DELETE CASCADE,photo TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cuts(id INTEGER PRIMARY KEY,month TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL,snapshot TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
 db.exec(`CREATE TABLE IF NOT EXISTS preparations(id INTEGER PRIMARY KEY,date TEXT NOT NULL,folio TEXT NOT NULL,np TEXT NOT NULL,start_time TEXT NOT NULL,end_time TEXT NOT NULL,end_next_day INTEGER NOT NULL DEFAULT 0,minutes REAL NOT NULL,requested_date TEXT,requested_time TEXT,supplies TEXT NOT NULL,product TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '');`);
@@ -344,7 +345,12 @@ function move(b) {
     price=number(enteredPrice==null||enteredPrice===''?l.cost_kg:enteredPrice,'Precio por kg');
   }
   run('UPDATE lots SET grams=? WHERE id=?',decimalSum([l.grams,b.type==='in'?grams:-grams]),l.id);
-  run('INSERT INTO movements(lot_id,type,grams,cost_kg,date,reason,purchase_kg,purchase_count,purchase_price_kg) VALUES(?,?,?,?,?,?,?,?,?)',l.id,b.type,grams,l.cost_kg,d,reason,capacity,count,price);
+  const entry=run('INSERT INTO movements(lot_id,type,grams,cost_kg,date,reason,purchase_kg,purchase_count,purchase_price_kg) VALUES(?,?,?,?,?,?,?,?,?)',l.id,b.type,grams,l.cost_kg,d,reason,capacity,count,price);
+  if(b.receipt_photo){
+    if(b.type!=='in') fail('Solo los ingresos admiten fotos.');
+    jpegPhoto(b.receipt_photo);
+    run('INSERT INTO receipt_photos(movement_id,photo) VALUES(?,?)',entry.lastInsertRowid,b.receipt_photo);
+  }
 }
 function createOrder(b, existingId=null) {
   const existing=existingId?one('SELECT * FROM orders WHERE id=?',existingId):null;
@@ -428,6 +434,11 @@ const server=http.createServer((req,res)=>requestTime.run({timeZone:validTimeZon
     if(url.pathname.startsWith('/api/')) {
       res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');
       if(req.method==='GET'&&/^\/api\/incidents\/\d+\/evidence$/.test(url.pathname)){const row=one('SELECT id,before_photo,after_photo FROM incidents WHERE id=?',Number(url.pathname.split('/')[3]));if(!row)fail('Incidencia no encontrada.');return res.end(JSON.stringify(row));}
+      if(req.method==='GET' && url.pathname==='/api/receipt-photo'){
+        const lot=Number(url.searchParams.get('lot')), movement=Number(url.searchParams.get('movement'))||null;
+        const photo=one('SELECT p.photo,m.date FROM receipt_photos p JOIN movements m ON m.id=p.movement_id WHERE m.lot_id=? AND (? IS NULL OR m.id=?) ORDER BY m.date DESC,m.id DESC LIMIT 1',lot,movement,movement);
+        return res.end(JSON.stringify(photo||{}));
+      }
       if(req.method==='GET' && url.pathname==='/api/state') return res.end(JSON.stringify(state()));
       if(req.method!=='POST') {res.statusCode=404;return res.end(JSON.stringify({error:'Ruta no encontrada.'}));}
       if(req.headers.origin && req.headers.origin!==`http://${req.headers.host}` && req.headers.origin!==`https://${req.headers.host}`) fail('Origen no permitido.');
