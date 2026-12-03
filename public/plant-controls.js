@@ -70,7 +70,7 @@ function regrindPDF(services){
    rows:data.map(item=>item.back),summary:signatures}]
  }));
 }
-export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
+export function mountPlantControls(root,{request,saveInkPrice,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
  const api=(operation,payload={})=>request({operation,...payload});
  let alertOnly=false;
  const fail=error=>toast(error.message);
@@ -89,7 +89,7 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
    ${table(['TINTA','CLASE','CONSUMO','EXISTENCIA','MÍNIMO','INTERMEDIO','MÁXIMO','COMPRA','ACCIONES'],
     (alertOnly?alerts:recommendations).map(i=>row([i.code+' · '+i.name,(i.category||i.suggestion)+(i.category?'':' sugerida'),kg(i.consumed),kg(i.on_hand),
      i.consumed?kg(i.minimum):'Sin historial',i.consumed?kg(i.middle):'—',i.consumed?kg(i.maximum):'—',i.ordered_at?'Pedido registrado':i.alert?'Por pedir':'—'],
-     button('Historial','history',i.id)+(mayEdit?button('Ajustar','settings',i.id)+button('Medir','measure',i.id)+button('Redactar correo','email',i.id)+(i.alert||i.ordered_at?button(i.ordered_at?'Reactivar aviso':'Ya pedí','ordered',i.id):''):''))))}`;
+     button('Historial','history',i.id)+(mayEdit?button('Ajustar','settings',i.id)+button('Parámetros y estabilización','measure',i.id)+(saveInkPrice?button('Precio MXN / USD','price',i.id):'')+button('Redactar correo','email',i.id)+(i.alert||i.ordered_at?button(i.ordered_at?'Reactivar aviso':'Ya pedí','ordered',i.id):''):''))))}`;
   root.onclick=event=>{
    const control=event.target.closest('[data-plant-action]');
    if(!control)return;
@@ -110,10 +110,23 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
     ${field('Seguridad (días)','safety_days',i.safety_days,'number','required min="0" max="365"')}</div>`,'Guardar',async form=>{
     await api('ink_settings',{id:i.id,...Object.fromEntries(form)});await stock();
    });
-   if(action==='measure')show('Registrar parámetros',esc(i.name),`<div class="form-grid">${select('Lote','lot_id',[['','Sin lote'],...inkLots.filter(l=>l.product_id===i.id).map(l=>[l.id,l.lot])])}
+   if(action==='price'){
+    const product=products.find(p=>p.id===i.id);
+    show('Precio por kilo',esc(i.name),'<div class="form-grid">'+
+     select('Moneda','currency',[['MXN','Pesos mexicanos'],['USD','Dólares estadounidenses']],product?.price_usd_kg!=null?'USD':'MXN')+
+     field('Precio por kg','price',product?.price_usd_kg??product?.cost_kg??'','number','required min="0.000001" step="any"')+'</div>',
+     'Guardar',async form=>{
+      await saveInkPrice({id:i.id,...Object.fromEntries(form)});toast('Precio guardado.');
+     });
+   }
+   if(action==='measure')show('Parámetros y estabilización',esc(i.name),`<div class="form-grid">${select('Lote','lot_id',[['','Sin lote'],...inkLots.filter(l=>l.product_id===i.id).map(l=>[l.id,l.lot])])}
     ${field('Viscosidad','viscosity','','number','min="0.001" step="any"')}
     ${field('Unidad de viscosidad','viscosity_unit','','text','maxlength="30" placeholder="p. ej. s · Copa Zahn 2"')}
     ${field('pH','ph','','number','min="0" max="14" step="any"')}${field('Secado','drying','','text','maxlength="200"')}
+    ${field('Orden (opcional)','folio','','text','maxlength="80"')}
+    ${field('Producto agregado','stabilizer','','text','maxlength="120" placeholder="p. ej. Agua o estabilizador"')}
+    ${field('Cantidad agregada','stabilizer_amount','','number','min="0.001" step="any"')}
+    ${select('Unidad del agregado','stabilizer_unit',[['g','Gramos'],['ml','Mililitros']],'g')}
     ${field('Observaciones','note','','text','maxlength="1000"')}</div>`,'Guardar',async form=>{
     await api('ink_measure',{id:i.id,...Object.fromEntries(form)});toast('Parámetros registrados.');
    });
@@ -125,7 +138,7 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
    ${table(['FECHA','ORDEN','NP','GRAMOS','METROS'],data.consumption.map(item=>row([item.day,item.folio,item.np,n(item.grams),n(item.meters)])))}
    ${data.mixtures.length?`<h3>Consumo en mezclas Pantone</h3>${table(['FECHA','MEZCLA','GRAMOS'],data.mixtures.map(item=>row([item.date,item.reason,n(item.grams)]))) }`:''}
    ${data.other_outflows.length?`<h3>Otras salidas de inventario</h3>${table(['FECHA','MOTIVO','GRAMOS'],data.other_outflows.map(item=>row([item.date,item.reason,n(item.grams)]))) }`:''}
-   <h3>Parámetros de control</h3>${table(['FECHA','LOTE','VISCOSIDAD','PH','SECADO','OBSERVACIONES'],data.parameters.map(item=>row([item.recorded_at.slice(0,10),item.lot,[item.viscosity,item.viscosity_unit].filter(Boolean).join(' '),item.ph,item.drying,item.note]))) }`);
+   <h3>Parámetros de control</h3>${table(['FECHA','LOTE','ORDEN','VISCOSIDAD','PH','SECADO','PRODUCTO AGREGADO','CANTIDAD','OBSERVACIONES'],data.parameters.map(item=>row([item.recorded_at.slice(0,10),item.lot,item.folio,[item.viscosity,item.viscosity_unit].filter(Boolean).join(' '),item.ph,item.drying,item.stabilizer,item.stabilizer_amount?item.stabilizer_amount+' '+item.stabilizer_unit:'',item.note]))) }`);
  }
  function purchaseDraft(items){
   show('Correo para pedir insumos','Captura los kg de cada tinta que vas a solicitar.',
@@ -175,7 +188,11 @@ export function mountPlantControls(root,{request,aniloxCleaning,recordResharpen,
    if(!form.reportValidity())return;
    try{
     const {estimates}=await api('forecast',Object.fromEntries(new FormData(form)));
-    result.innerHTML=estimates.length?table(['TINTA','CORRIDAS','ESTIMACIÓN (g)','ESTIMACIÓN (kg)'],estimates.map(item=>row([item.name,item.orders,n(item.estimated_grams),kg(item.estimated_grams)]))):'<p class="notice">No hay corridas confirmadas con metros para ese NP.</p>';
+    result.innerHTML=estimates.length?table(['TINTA','CORRIDAS','NECESIDAD','DISPONIBLE','POR PEDIR'],estimates.map(item=>{
+     const available=item.available_grams;
+     const shortage=Math.max(0,item.estimated_grams-Number(available));
+     return row([item.name,item.orders,kg(item.estimated_grams),available==null?'Sin datos':kg(available),available==null?'—':shortage?kg(shortage):'Suficiente']);
+    })):'<p class="notice">No hay corridas confirmadas con metros para ese NP.</p>';
    }catch(error){result.textContent=error.message;}
   };
  }
@@ -396,14 +413,19 @@ export function mountQuickCapture(root,{request,toast,onSaved}){
 
 export function mountProductionSemester(root,{request,show,toast,today,admin}){
  const year=today.slice(0,4), currentMonth=Number(today.slice(5,7));
- const durations=[[1,'Mensual'],[2,'Bimestral'],[3,'Trimestral'],[4,'Cuatrimestral'],[6,'Semestral'],[12,'Anual']];
+ const durations=[[0,'Semanal'],[1,'Mensual'],[2,'Bimestral'],[3,'Trimestral'],[4,'Cuatrimestral'],[6,'Semestral'],[12,'Anual']];
  const monthLabels=Array.from({length:12},(_,index)=>new Intl.DateTimeFormat('es-MX',{month:'long',timeZone:'UTC'}).format(Date.UTC(2026,index,1)));
  root.innerHTML=`<div class="panel-heading"><div><h2>Cortes de producción</h2><p>Tiempos de corridas concluidas en el período, en minutos.</p></div></div>
   <form class="toolbar">${field('Año','year',year,'number','required min="2000" max="2100"')}${select('Tipo de corte','months',durations,6)}
-  ${select('Período','start_month',[],null)}<button class="btn">Consultar</button></form><div id="semester-result"></div>`;
+  ${select('Período','start_month',[],null)}${field('Fecha de referencia','week_anchor',today,'date','required disabled')}<button class="btn">Consultar</button></form><div id="semester-result"></div>`;
  const form=root.querySelector('form'),result=root.querySelector('#semester-result');
  function periodOptions(month){
   const size=Number(form.elements.months.value);
+  const week=form.elements.week_anchor,period=form.elements.start_month,yearInput=form.elements.year;
+  week.disabled=size!==0;week.closest('label').hidden=size!==0;
+  period.disabled=size===0;period.closest('label').hidden=size===0;
+  yearInput.disabled=size===0;yearInput.closest('label').hidden=size===0;
+  if(!size)return;
   const periods=Array.from({length:12/size},(_,index)=>{
    const start=index*size;
    const from=monthLabels[start],label=from[0].toUpperCase()+from.slice(1);

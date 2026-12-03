@@ -48,7 +48,7 @@ export function monthlyMovementDetails(movements, lots, month, selectedLotIds = 
   const selected = selectedLotIds === null ? null : new Set(selectedLotIds);
   const result = { in: [], out: [] };
   for (const m of movements) {
-    if (!result[m.type] || m.date.slice(0, 7) !== month || (selected && !selected.has(m.lot_id))) continue;
+    if (!result[m.type] || (typeof month==='string'?m.date.slice(0,7)!==month:m.date<month.start||m.date>=month.end) || (selected && !selected.has(m.lot_id))) continue;
     const lot = byId.get(m.lot_id);
     const category = lot?.category || 'tinta';
     result[m.type].push({...m, name: lot?.name ?? m.name, code: lot?.code ?? m.code, lot: lot?.lot ?? m.lot,

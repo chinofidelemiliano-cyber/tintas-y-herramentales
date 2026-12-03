@@ -1,3 +1,4 @@
+import {reportBounds} from '../public/report-period.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {monthlyMovementDetails,monthlyJarPurchases,jarPurchase,receiptJarPurchase,monthlyInkLots,inkStockValue} from '../public/inventory-model.js';
@@ -73,4 +74,13 @@ test('monthly ink inventory excludes tooling and values the ending balance at th
  assert.equal(inkStockValue(0,null),null);
  const movements=[{id:1,lot_id:2,type:'in',date:'2026-11-01',grams:2,cost_kg:100}];
  assert.deepEqual(monthlyJarPurchases(movements,lots,'2026-11').details.in,[]);
+});
+
+test('weekly and multi-month reports use calendar boundaries and exclude the following period',()=>{
+ const week=reportBounds('2026-12-02','week');
+ assert.deepEqual(week,{start:'2026-11-30',end:'2026-12-07'});
+ assert.deepEqual(reportBounds('2026-12-02','2'),{start:'2026-11-01',end:'2027-01-01'});
+ assert.deepEqual(reportBounds('2026-04-15','3'),{start:'2026-04-01',end:'2026-07-01'});
+ const movements=['2026-11-29','2026-11-30','2026-12-06','2026-12-07'].map((date,id)=>({date,id,lot_id:1,type:'out',grams:5,cost_kg:100}));
+ assert.deepEqual(monthlyMovementDetails(movements,[{id:1}],week).out.map(m=>m.id),[1,2]);
 });
