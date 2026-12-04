@@ -485,5 +485,18 @@ const templates=(await recipeCatalog('recipe_catalog',assignedSession)).template
 assert.ok(templates.length);
 assert.ok((await recipeCatalog('recipe_template',anotherSession,templates[0].key)).recipe);
 await assert.rejects(operatorRecipe(anotherSession),/asignada/);
+await db.exec('reset role');
+const restorationMigration=readFileSync(new URL('../supabase/record-restoration.sql',import.meta.url),'utf8');
+await db.exec(restorationMigration);
+await db.exec(restorationMigration);
+const unstarted=(await db.query("insert into public.prisma_orders(folio,client,date,status) values('RESTORE-TEST','Prueba',$1,'cancelled') returning id",[date])).rows[0];
+await user(a);
+assert.equal((await rpc('restore_unstarted_order',{id:unstarted.id,reason:'Cancelación accidental'})).status,'draft');
+await assert.rejects(rpc('restore_unstarted_order',{id:unstarted.id,reason:'Duplicado'}),/cancelada/);
+const beforeArchive=(await purchaseState()).lots.find(l=>l.id===inkLot.id);
+const archived=(await rpc('maintain_lot',{operation:'archive',id:inkLot.id,expected_grams:beforeArchive.grams,reason:'Archivo de prueba'}));
+const restoredPhysicalLot=await rpc('maintain_lot',{operation:'restore',id:inkLot.id,expected_grams:0,expected_archived_at:archived.archived_at,grams:'25',reason:'Verificación física'});
+assert.equal(restoredPhysicalLot.grams,25);
+assert.equal(restoredPhysicalLot.archived_at,null);
 console.log('Validado: preparación, clasificación, reservas, maestros de planta, reafile, avisos diarios y recetas por NP.');
 await db.close();
