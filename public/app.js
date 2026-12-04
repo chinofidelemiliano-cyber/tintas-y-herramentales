@@ -182,6 +182,7 @@ const plantView=()=>'<section id="plant-controls" class="panel"></section>';
 function bindPlant(view,order=null){
  mountPlantControls(order?modal:main.querySelector('#plant-controls'),{
   request:payload=>payload.operation==='recipe'?cloud.recipeReference(payload):payload.operation==='forecast_parts'?cloud.forecastParts():cloud.plantControls(payload),aniloxCleaning:payload=>cloud.aniloxCleaning(payload),recordResharpen:payload=>cloud.recordResharpen(payload),recipeSupplies:payload=>cloud.recipeSupplies(payload),show,toast,view,
+  recipeSource:key=>cloud.recipeSource(key),
   saveInkPrice:async payload=>{await cloud.saveInkPrice(payload);await load();},
   mayEdit:can(view==='stock'?'catalog':'preparation_edit'),inkLots:data.lots,products:data.products,creases:creaseUsage(data.orders,data.products).groups,order
  });

@@ -1,6 +1,7 @@
+import {jpegPhoto} from './incident-photos.js';
 import {assemblePDF,pdfLiteral,wrapPDFText} from './pdf-report.js';
 
-export const stationFields={family:'Tipo de tinta',color:'Color',anilox:'Anilox / LPI / BCM',plate:'Placa / manga',th:'Cilindro impresor (TH)',sticky:'Sticky Back',blade:'Rasqueta',dryer:'Nivel del secador',distance:'Distancia de placas',dr:'DR Roll',tray:'Charola'};
+export const stationFields={family:'Tipo de tinta',color:'Color',anilox:'Anilox / LPI / BCM',plate:'Placa / manga',th:'Cilindro impresor (TH)',sticky:'Sticky Back',blade:'Rasqueta',dryer:'Nivel del secador',distance:'Distancia de placas',dr:'DR Roll',tray:'Charola',viscosity:'Viscosidad',ph:'pH',drying:'Secado'};
 const subtle=value=>String(value??'').trim().toLowerCase();
 export function mergeProductionRecipe({recipe,order,anilox}){
  const saved=recipe||{},source=order||{};
@@ -20,7 +21,7 @@ export function mergeProductionRecipe({recipe,order,anilox}){
 }
 export function createProductionRecipePDF(recipe){
  const W=842,H=595,M=24,C=W-2*M;
- const columns=[['slot','Estación',43],...Object.entries(stationFields).map(([key,label],i)=>[key,label,[57,72,79,63,60,65,59,55,60,50,61][i]])];
+ const columns=[['slot','Estación',43],...Object.entries(stationFields).filter(([key])=>!['viscosity','ph','drying'].includes(key)).map(([key,label],i)=>[key,label,[57,72,79,63,60,65,59,55,60,50,61][i]])];
  const ratio=C/columns.reduce((sum,col)=>sum+col[2],0);
  let stream='',y=M;
  const pages=[];
@@ -77,7 +78,9 @@ export function createProductionRecipePDF(recipe){
  y+=8;
  boxes([['Velocidad de ejecución',recipe.speed,C/3],['Volteador',recipe.turnbar,C/3],['Laminado (tipo)',recipe.laminate,C/3]]);
  boxes([['Tipo de rasqueta',recipe.blade,C/3],['Tensión del desbobinador',recipe.unwind,C/3],['Tensión del rebobinado',recipe.rewind,C/3]]);
- const instructions=wrapPDFText(recipe.notes||'',C-10,8);
+ const measurements=(recipe.stations||[]).filter(s=>s.viscosity||s.ph||s.drying).map(s=>
+  'Estación '+s.slot+' · '+[['Viscosidad',s.viscosity],['pH',s.ph],['Secado',s.drying]].filter(([,v])=>v).map(([label,value])=>label+' '+value).join(' · '));
+ const instructions=wrapPDFText([recipe.notes,...measurements].filter(Boolean).join('\n'),C-10,8);
  boxes([['Instrucciones especiales',instructions.slice(0,5).join('\n'),C]],64);
  boxes([['Muestra física','',C]],32);
  boxes(['Encargado de producción','Preprensa','Prensista','Calidad'].map(label=>[label,'______________________',C/4]),29);
@@ -87,4 +90,16 @@ export function createProductionRecipePDF(recipe){
  }
  pages.push(stream);
  return assemblePDF(pages,{width:W,height:H,footer:(page,total)=>[recipe.folio,`${page}/${total}`].filter(Boolean).join(' · ')});
+}
+
+export function createRecipeSourcePDF(photos,np){
+ if(!photos.length)throw Error('No hay fotografías de origen para esta receta.');
+ const width=595,height=842;
+ const images=photos.map((photo,index)=>({...jpegPhoto(photo),name:'Source'+index}));
+ const pages=images.map(image=>{
+  const scale=Math.min((width-32)/image.width,(height-54)/image.height);
+  const w=image.width*scale,h=image.height*scale;
+  return 'q '+w+' 0 0 '+h+' '+((width-w)/2)+' '+((height-h)/2)+' cm /'+image.name+' Do Q\n';
+ });
+ return assemblePDF(pages,{width,height,images,footer:(page,total)=>np+' · Fuente de la receta · '+page+' / '+total});
 }

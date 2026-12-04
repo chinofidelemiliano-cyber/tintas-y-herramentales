@@ -1,4 +1,4 @@
-import {createProductionRecipePDF,mergeProductionRecipe} from './production-recipe-pdf.js';
+import {createProductionRecipePDF,mergeProductionRecipe,createRecipeSourcePDF} from './production-recipe-pdf.js';
 import {effectivePriority} from './capture-planning.js';
 import {rewindBoard,bindRewind} from './rewind-ui.js';
 import {pauseLabels} from './finishing-model.js';
@@ -19,15 +19,16 @@ async function downloadRecipe(button){
  const viewer=button.dataset.mode==='view'?window.open('about:blank','_blank'):null;
  if(viewer)viewer.opener=null;
  try{
-  const value=button.dataset.template?await api('recipe_template',{recipe_key:button.dataset.template}):await api('recipe',{sheet_id:Number(button.dataset.recipe)});
+  const source=button.dataset.source?await api('recipe_source',{recipe_key:button.dataset.source}):null;
+  const value=source?{}:button.dataset.template?await api('recipe_template',{recipe_key:button.dataset.template}):await api('recipe',{sheet_id:Number(button.dataset.recipe)});
   const recipe=mergeProductionRecipe(value);
-  const url=URL.createObjectURL(new Blob([createProductionRecipePDF(recipe)],{type:'application/pdf'}));
+  const url=URL.createObjectURL(new Blob([(source?createRecipeSourcePDF(source.photos,button.dataset.source.split('/')[0]):createProductionRecipePDF(recipe))],{type:'application/pdf'}));
   if(viewer&&!viewer.closed){
    viewer.location.replace(url);
    setTimeout(()=>URL.revokeObjectURL(url),300000);
   }else{
    const link=document.createElement('a');
-   link.href=url;link.download='receta-'+(recipe.folio||recipe.np||'produccion')+'.pdf';link.click();
+   link.href=url;link.download='receta-'+(button.dataset.source?.split('/')[0]||recipe.folio||recipe.np||'produccion')+'.pdf';link.click();
    setTimeout(()=>URL.revokeObjectURL(url),10000);
   }
  }catch(error){viewer?.close();$('#sheet-message').textContent=error.message;}
@@ -59,8 +60,9 @@ function renderRecipes(){
   const rows=(queue.templates||[]).filter(r=>(r.np+' '+(r.product||'')).toLowerCase().includes(recipeSearch.trim().toLowerCase()));
   grid.innerHTML=rows.map(r=>'<article class="work-card"><h3>'+esc(r.np)+'</h3><p>'+esc(r.product)+'</p>'+
    '<button type="button" class="primary work-link" data-template="'+esc(r.key)+'" data-mode="view">Ver receta PDF</button> '+
-   '<button type="button" class="work-link" data-template="'+esc(r.key)+'">Descargar PDF</button></article>').join('')||'<p>Sin recetas para esta búsqueda.</p>';
-  grid.querySelectorAll('[data-template]').forEach(button=>button.onclick=()=>downloadRecipe(button));
+   '<button type="button" class="work-link" data-template="'+esc(r.key)+'">Descargar PDF</button>'+
+   (r.has_source?' <button type="button" class="work-link" data-mode="view" data-source="'+esc(r.key)+'">Ver fotos de origen</button>':'')+'</article>').join('')||'<p>Sin recetas para esta búsqueda.</p>';
+  grid.querySelectorAll('[data-template],[data-source]').forEach(button=>button.onclick=()=>downloadRecipe(button));
  };
  input.oninput=draw;draw();
  for(const button of root.querySelectorAll('[data-recipe]'))button.onclick=()=>downloadRecipe(button);

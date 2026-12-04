@@ -1,4 +1,4 @@
-import {createProductionRecipePDF,stationFields} from './production-recipe-pdf.js';
+import {createProductionRecipePDF,stationFields,createRecipeSourcePDF} from './production-recipe-pdf.js';
 import {createExcelReport} from './excel-report.js';
 import {createTablePDF} from './pdf-report.js';
 
@@ -72,7 +72,7 @@ function regrindPDF(services){
    rows:data.map(item=>item.back),summary:signatures}]
  }));
 }
-export function mountPlantControls(root,{request,saveInkPrice,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
+export function mountPlantControls(root,{request,saveInkPrice,recipeSource,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
  const api=(operation,payload={})=>request({operation,...payload});
  let alertOnly=false;
  const fail=error=>toast(error.message);
@@ -360,18 +360,24 @@ export function mountPlantControls(root,{request,saveInkPrice,aniloxCleaning,rec
   const topFields={product:'Producto',machine:'Prensa',pressman:'Prensista',die:'Suaje',crease:'Pleca',measure:'Medida',material:'Material',priority:'Prioridad',version:'Versión',...recipeFields};
   show('Receta de producción',esc(code+(source?.folio?' · '+source.folio:'')),`${supplyLists}<div class="form-grid">${reference?.folio?`<p class="form-hint full">Datos disponibles de la orden ${esc(reference.folio)}.</p>`:''}${Object.entries(topFields).map(([name,label])=>field(label,name,top[name]||'','text','maxlength="250"'+supplyAttribute(name))).join('')}</div>
    <h3>Estaciones</h3>${stations.map(station=>`<fieldset><legend>Estación ${station.slot}</legend><div class="form-grid">${Object.entries(stationFields).map(([name,label])=>
-     name==='anilox'?select(label,'station_'+station.slot+'_'+name,[['','Sin asignar'],...anilox.map(ax=>[ax.code,`${ax.code} · ${ax.lpi} LPI · ${ax.bcm} BCM`])],station[name]):
+     name==='anilox'?select(label,'station_'+station.slot+'_'+name,[['','Sin asignar'],...(station[name]&&!anilox.some(ax=>ax.code===station[name])?[[station[name],station[name]]]:[]),...anilox.map(ax=>[ax.code,`${ax.code} · ${ax.lpi} LPI · ${ax.bcm} BCM`])],station[name]):
      field(label,'station_'+station.slot+'_'+name,station[name]||'','text','maxlength="100"'+supplyAttribute(name))).join('')}</div></fieldset>`).join('')}
-   <div class="actions">${button('Descargar receta PDF','recipe_pdf')}</div>`,mayEdit?'Guardar receta':'',async form=>{
+   <div class="actions">${button('Descargar receta PDF','recipe_pdf')}${saved?.source_key&&recipeSource?button('Descargar fotos de origen','recipe_source'):''}</div>`,mayEdit?'Guardar receta':'',async form=>{
     await api('save_catalog',{kind:'recipe',code,product,...(source?.id?{order_id:source.id}:{}),details:readRecipe(form)});toast('Receta guardada para '+code+'.');
    });
   const dialog=document.querySelector('#modal');
   dialog.classList.add('wide-modal');
   function readRecipe(form){
-   return {...Object.fromEntries(Object.keys(topFields).map(key=>[key,form.get(key)])),stations:stations.map(({slot})=>({
+   return {...(saved?.source_key?{source_key:saved.source_key}:{}),...Object.fromEntries(Object.keys(topFields).map(key=>[key,form.get(key)])),stations:stations.map(({slot})=>({
     slot,...Object.fromEntries(Object.keys(stationFields).map(key=>[key,form.get('station_'+slot+'_'+key)]))
    }))};
   }
+  dialog.querySelector('[data-plant-action=recipe_source]')?.addEventListener('click',async event=>{
+   const control=event.currentTarget;control.disabled=true;
+   try{download('fuente-receta-'+code,createRecipeSourcePDF(await recipeSource(saved.source_key),code));}
+   catch(error){toast(error.message);}
+   finally{control.disabled=false;}
+  });
   dialog.querySelector('[data-plant-action=recipe_pdf]').onclick=()=>{
    const values=readRecipe(new FormData(dialog.querySelector('form')));
    download('receta-'+code,createProductionRecipePDF({
