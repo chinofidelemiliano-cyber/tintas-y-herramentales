@@ -632,7 +632,7 @@ function bind(){
   if(movement)editJarPurchase(movement);
  });
  if(cloud&&view==='captura-rapida')mountQuickCapture(main.querySelector('#plant-controls'),{
-  request:payload=>cloud.ownerQuickCapture(payload),toast,onSaved:async saved=>{
+  request:payload=>cloud.ownerQuickCapture(payload),forecastInk:payload=>cloud.plantControls({operation:'forecast',...payload}),toast,onSaved:async saved=>{
    month=saved.today.slice(0,7);
    preparationTab='queue';
    await load();
@@ -1100,6 +1100,14 @@ async function exportPDF(format='pdf'){
    });
    const cancelledOrders=new Set(data.orders.filter(o=>o.status==='cancelled').map(o=>o.id));
    for(const movement of data.movements)if(movement.type==='in'&&movement.order_id&&/^Cancelaci[oó]n /i.test(movement.reason||''))cancelledOrders.add(movement.order_id);
+   const bookValue=(items,quantity,price)=>decimalSum(items.map(item=>inkStockValue(quantity(item),price(item))??0));
+   const openingValue=bookValue(lots,l=>l.opening,l=>l.cost_kg),closingValue=bookValue(lots,l=>l.closing,l=>l.cost_kg);
+   const incomingValue=bookValue(purchases.details.in,m=>m.grams,m=>m.cost_kg),outgoingValue=bookValue(purchases.details.out,m=>m.grams,m=>m.cost_kg);
+   sections.push({title:'Conciliación contable MXN',columns:[col('Concepto',380),col('Importe MXN',190)],
+    rows:[['Inventario inicial a costo de lote',openingValue],['Ingresos a costo registrado',incomingValue],['Egresos a costo registrado',outgoingValue],
+     ['Inventario final a costo de lote',closingValue],['Diferencia de conciliación',decimalSum([closingValue,-openingValue,-incomingValue,outgoingValue])],
+     ['Compras por garrafón (incluye estimaciones)',purchases.total]].map(([label,value])=>[label,moneyCell(value)]),
+    notes:['La diferencia puede reflejar cambios de costo o movimientos a precios distintos al costo de lote. Los importes estimados deben cotejarse con factura.']});
    const consumption=purchases.details.out.filter(m=>m.order_id?!cancelledOrders.has(m.order_id):/^Preparación Pantone /i.test(m.reason||''));
    sections.push({title:'Consumo de tinta · '+reportLabel(),
     columns:[col('Fecha',90),col('Tinta',155),col('Lote',90),col('Consumo (g)',100),col('Orden / mezcla',200)],

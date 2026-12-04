@@ -24,9 +24,11 @@ export function inkRecommendations(inks,days) {
   accumulated+=Number(ink.consumed);
   const suggestion=ink.indispensable?'A':!ink.consumed?'C':before<.8?'A':before<.95?'B':'C';
   const daily=Number(ink.consumed)/days;
-  const minimum=daily*(ink.lead_days+ink.safety_days),maximum=minimum+daily*ink.review_days;
-  const alert=daily>0&&Number(ink.on_hand)<=minimum+daily;
-  return {...ink,suggestion,minimum,maximum,middle:(minimum+maximum)/2,alert};
+  const coverage=daily*(Number(ink.lead_days)+Number(ink.safety_days));
+  const review=daily*Number(ink.review_days), round=grams=>Math.ceil(grams/1000)*1000;
+  const minimum=round(coverage),maximum=round(coverage+review),middle=round(coverage+review/2);
+  const alert=daily>0&&Number(ink.on_hand)<=minimum;
+  return {...ink,suggestion,minimum,maximum,middle,alert};
  });
 }
 
@@ -83,7 +85,7 @@ export function mountPlantControls(root,{request,saveInkPrice,aniloxCleaning,rec
   if(!mounted())return;
   const recommendations=inkRecommendations(inks,days);
   const alerts=recommendations.filter(ink=>ink.alert&&!ink.ordered_at);
-  root.innerHTML=`<div class="panel-heading"><h2>Clasificación y stock de tintas</h2><p>Consumo de órdenes confirmadas y mezclas Pantone de ${days} días. Mínimo: demanda durante entrega y seguridad. Máximo: mínimo más demanda entre revisiones.</p></div>
+  root.innerHTML=`<div class="panel-heading"><h2>Clasificación y stock de tintas</h2><p>Consumo de órdenes confirmadas y mezclas Pantone de ${days} días. Mínimo: demanda durante entrega y seguridad. Máximo: cobertura hasta la siguiente revisión. Niveles redondeados hacia arriba a kg enteros.</p></div>
    <div class="toolbar">${button(alertOnly?'Ver todas':'Por pedir ('+alerts.length+')','filter')}${button('Estimar consumo por NP','forecast')}${mayEdit&&alerts.length?button('Redactar correo de insumos','email_all'):''}</div>
    ${alerts.length?`<p class="notice">${alerts.length} tintas llegaron o se acercan al mínimo. El aviso sigue visible hasta marcar el pedido.</p>`:''}
    ${table(['TINTA','CLASE','CONSUMO','EXISTENCIA','MÍNIMO','INTERMEDIO','MÁXIMO','COMPRA','ACCIONES'],
@@ -383,26 +385,53 @@ export function mountPlantControls(root,{request,saveInkPrice,aniloxCleaning,rec
  });
 }
 
-export function mountQuickCapture(root,{request,toast,onSaved}){
+export function mountQuickCapture(root,{request,forecastInk,toast,onSaved}){
  root.innerHTML='<p class="notice">Cargando catálogo…</p>';
  request({operation:'catalog'}).then(({today,parts,tools})=>{
   if(!root.isConnected)return;
-  root.innerHTML=`<div class="panel-heading"><div><h2>Captura rápida privada</h2><p>Entrada programada para ${esc(today)}. La orden aparecerá en preparación.</p></div></div>
+  root.innerHTML=`<div class="panel-heading"><div><h2>Captura rápida privada</h2><p>Consulta la disponibilidad de tinta y programa la fecha de entrada.</p></div></div>
    <form class="device-settings" autocomplete="off"><div class="form-grid">
     ${field('Número de orden','folio','','text','required maxlength="100"')}
     ${select('NP · producto','part',[['','Selecciona un NP'],...parts.flatMap(part=>part.names.map(name=>[JSON.stringify([part.code,name]),part.code+' · '+name]))],'','required')}
     ${field('Colores','colors','','text','maxlength="1000" placeholder="Deja vacío si no lleva impresión"')}
     ${select('Suaje','die_id',[['','Sin suaje'],...tools.map(item=>[item.id,item.code+' · '+item.name])])}
     ${field('Metros','meters','','number','required min="0.001" step="0.001"')}
+    ${field('Fecha programada','scheduled_date',today,'date','required min="'+today+'"')}
     ${field('Hora de entrada','scheduled_start','','time','required')}
-   </div><div class="actions"><button class="btn primary">Enviar a preparación</button><a class="btn" href="#preparacion">Ver preparación</a></div>
+   </div><p class="notice" data-ink-plan hidden></p><div class="actions"><button type="button" class="btn" data-check-ink>Revisar tinta</button><button class="btn primary">Enviar a preparación</button><a class="btn" href="#preparacion">Ver preparación</a></div>
    <p class="form-error" role="alert" hidden></p></form>`;
-  const form=root.querySelector('form'),submit=form.querySelector('button'),error=form.querySelector('[role=alert]');
+  const form=root.querySelector('form'),submit=form.querySelector('[class="btn primary"]'),error=form.querySelector('[role=alert]');
+  const result=form.querySelector('[data-ink-plan]');
+  let reviewed=null;
+  async function review(){
+   const part=form.elements.part.value,meters=form.elements.meters.value;
+   if(!part||!(Number(meters)>0))throw Error('Selecciona el NP y captura los metros para revisar la tinta.');
+   const [code,product]=JSON.parse(part),signature=JSON.stringify([part,meters]);
+   const {estimates}=await forecastInk({code,product,meters});
+   const shortages=estimates.filter(item=>Number(item.estimated_grams)>Number(item.available_grams));
+   const warning=!estimates.length||shortages.length>0;
+   result.hidden=false;
+   result.textContent=!estimates.length?'No hay consumo comparable para este NP. Verifica la tinta antes de programar.':
+    shortages.length?'Falta tinta: '+shortages.map(item=>item.name+' '+kg(item.estimated_grams-item.available_grams)).join(' · '):
+    'Tinta suficiente según el consumo histórico y la existencia disponible.';
+   reviewed={signature,warning};
+   return reviewed;
+  }
+  form.querySelector('[data-check-ink]').onclick=async()=>{try{await review();}catch(problem){error.textContent=problem.message;error.hidden=false;}};
+  for(const name of ['part','meters'])form.elements[name].addEventListener('input',()=>{reviewed=null;result.hidden=true;});
   form.onsubmit=async event=>{
    event.preventDefault();submit.disabled=true;error.hidden=true;
    try{
     const {part,...values}=Object.fromEntries(new FormData(form));
     const [np,product]=JSON.parse(part);
+    const signature=JSON.stringify([part,values.meters]);
+    if(values.colors.trim()&&reviewed?.signature!==signature){
+     const status=await review();
+     if(status.signature!==signature)throw Error('Los datos cambiaron. Revisa la tinta otra vez.');
+     if(status.warning){result.textContent+=' Pulsa Enviar a preparación otra vez si deseas continuar.';submit.disabled=false;return;}
+    }else if(values.colors.trim()&&reviewed?.warning&&!window.confirm('Hay faltantes o falta historial. ¿Deseas enviar la orden a preparación?')){
+     submit.disabled=false;return;
+    }
     const saved=await request({operation:'submit',...values,np,product});
     toast('Orden '+saved.folio+' enviada a preparación.');
     await onSaved(saved);
@@ -477,19 +506,20 @@ export function mountProductionSemester(root,{request,show,toast,today,admin}){
  refresh(read());
 }
 
-const supplyKinds={sticky:'Sticky back',blade:'Rasqueta',tray:'Charola'};
+const supplyKinds={sticky:'Sticky back',dr:'DR Roll',blade:'Rasquetas',tray:'Charolas',other:'Otros insumos'};
 export function mountRecipeSupplies(root,{request,show,toast,mayEdit}){
  async function render(){
   root.innerHTML='<p class="notice">Cargando insumos…</p>';
   try{
    const {items}=await request({operation:'list'});
    if(!root.isConnected)return;
-   root.innerHTML=`<div class="panel-heading"><div><h2>Inventario de insumos de receta</h2><p>Sticky back, rasquetas y charolas disponibles para elegir al llenar una receta.</p></div>
+   root.innerHTML=`<div class="panel-heading"><div><h2>Inventario de insumos de receta</h2><p>Existencias por familia para llenar recetas.</p></div>
     ${mayEdit?button('Nuevo insumo','add-supply'):''}</div>
-    ${table(['TIPO','CÓDIGO','NOMBRE','EXISTENCIA','ACCIONES'],items.map(item=>row([
-     supplyKinds[item.kind],item.code,item.name,n(item.balance)+' '+item.units
-    ],mayEdit?button('Editar','edit-supply',JSON.stringify([item.kind,item.code])):'—')))}
-    ${items.length?'':'<p class="notice">Cuando registres un insumo, aparecerá en la receta.</p>'}`;
+    ${Object.entries(supplyKinds).map(([kind,label])=>'<section class="panel"><div class="panel-heading"><h3>'+esc(label)+'</h3></div>'+
+     table(['CÓDIGO','NOMBRE','EXISTENCIA','ACCIONES'],items.filter(item=>item.kind===kind).map(item=>row([
+      item.code,item.name,n(item.balance)+' '+item.units
+     ],mayEdit?button('Editar','edit-supply',JSON.stringify([item.kind,item.code])):'—')))+
+     (items.some(item=>item.kind===kind)?'':'<p class="notice">Sin insumos registrados.</p>')+'</section>').join('')}`;
    root.onclick=e=>{
     const target=e.target.closest('[data-plant-action]');if(!target||!mayEdit)return;
     const item=target.dataset.value?items.find(entry=>JSON.stringify([entry.kind,entry.code])===target.dataset.value):null;

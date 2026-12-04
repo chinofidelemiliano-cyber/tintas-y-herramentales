@@ -19,7 +19,7 @@ async function downloadRecipe(button){
  const viewer=button.dataset.mode==='view'?window.open('about:blank','_blank'):null;
  if(viewer)viewer.opener=null;
  try{
-  const value=await api('recipe',{sheet_id:Number(button.dataset.recipe)});
+  const value=button.dataset.template?await api('recipe_template',{recipe_key:button.dataset.template}):await api('recipe',{sheet_id:Number(button.dataset.recipe)});
   const recipe=mergeProductionRecipe(value);
   const url=URL.createObjectURL(new Blob([createProductionRecipePDF(recipe)],{type:'application/pdf'}));
   if(viewer&&!viewer.closed){
@@ -33,6 +33,12 @@ async function downloadRecipe(button){
  }catch(error){viewer?.close();$('#sheet-message').textContent=error.message;}
  finally{button.disabled=false;}
 }
+let recipeSearch='';
+async function loadOperatorView(){
+ if(!recipesMode)return api('get');
+ const [orders,catalog]=await Promise.all([api('get'),api('recipe_catalog')]);
+ return {...orders,templates:catalog.templates};
+}
 function renderRecipes(){
  document.title='Recetas para prensistas';
  $('.toolbar strong').textContent='Recetas para prensistas';
@@ -42,6 +48,21 @@ function renderRecipes(){
  root.innerHTML=`<section class="workboard"><h1>${esc(queue.actor?.name||'')} · Recetas disponibles</h1><div class="queue-grid">
  ${queue.sheets.map(sheet=>`<article class="work-card"><span class="work-tag">${esc(sheet.source.machine)}</span><h2>${esc(sheet.source.folio)}</h2>
  <p>${esc(sheet.source.np)} · ${esc(sheet.source.product)}</p><button type="button" class="primary work-link" data-recipe="${sheet.id}" data-mode="view">Ver receta PDF</button><button type="button" class="work-link" data-recipe="${sheet.id}">Descargar PDF</button></article>`).join('')||'<p>No hay órdenes preparadas pendientes para tu perfil.</p>'}</div></section>`;
+ const templates=document.createElement('section');
+ templates.className='workboard';
+ templates.innerHTML='<h2>Catálogo de recetas por NP</h2><label>Buscar NP o producto <input type="search" aria-label="Buscar receta"></label><div class="queue-grid"></div>';
+ root.append(templates);
+ const input=templates.querySelector('input'),grid=templates.querySelector('.queue-grid');
+ input.value=recipeSearch;
+ const draw=()=>{
+  recipeSearch=input.value;
+  const rows=(queue.templates||[]).filter(r=>(r.np+' '+(r.product||'')).toLowerCase().includes(recipeSearch.trim().toLowerCase()));
+  grid.innerHTML=rows.map(r=>'<article class="work-card"><h3>'+esc(r.np)+'</h3><p>'+esc(r.product)+'</p>'+
+   '<button type="button" class="primary work-link" data-template="'+esc(r.key)+'" data-mode="view">Ver receta PDF</button> '+
+   '<button type="button" class="work-link" data-template="'+esc(r.key)+'">Descargar PDF</button></article>').join('')||'<p>Sin recetas para esta búsqueda.</p>';
+  grid.querySelectorAll('[data-template]').forEach(button=>button.onclick=()=>downloadRecipe(button));
+ };
+ input.oninput=draw;draw();
  for(const button of root.querySelectorAll('[data-recipe]'))button.onclick=()=>downloadRecipe(button);
 }
 function renderQueue(){if(recipesMode){renderRecipes();return;}const rewind=queue.stage==='rewind';document.title=rewind?'Cola de rebobinado':'Cola de producción';$('.toolbar strong').textContent=rewind?'Rebobinado y empaque':'Producción · Prensistas';for(const id of ['save-sheet','pdf-sheet','print-sheet'])$('#'+id).hidden=true;$('#sheet-message').textContent='Se actualiza cada 15 segundos. Solo órdenes pendientes de esta etapa.';$('#press-sheet').innerHTML=`<section class="workboard"><h1>${esc(queue.actor?.name||'')} · ${rewind?'Rebobinado pendiente':'Mis órdenes abiertas'}</h1><div class="queue-grid">${queue.sheets.map(s=>{const rows=s.bobinas||[],done=rows.filter(b=>rewind?b.rewound_at:b.produced_at).length,ready=rewind?rows.filter(b=>b.produced_at).length:rows.length;return `<article class="work-card"><span class="work-tag">${esc(s.source.machine)}</span><h2>${esc(s.source.folio)}</h2><p>${esc(s.source.np)} · ${esc(s.source.product)}<br>Entrega: ${esc(s.source.production_plan?.required_date||'Pendiente')} · Prioridad: ${esc(effectivePriority(s.source.production_plan||{}))}</p><strong>${esc(formatQuantity(s.source.planned_meters))} m</strong><progress value="${done}" max="${Math.max(1,ready)}"></progress><p>${done} / ${ready} bobinas ${rewind?'rebobinadas':'producidas'}</p>${s.needs_claim?'<small>Lista para iniciar rebobinado</small>':''}<a class="primary work-link" href="/hoja-prensista.html#key=${s.access_key}&queue=${key}">Abrir ${rewind?'rebobinado':'producción'} →</a></article>`;}).join('')||'<p>No hay órdenes pendientes. Las finalizadas se conservan en el perfil.</p>'}</div></section>`;}
@@ -58,11 +79,11 @@ async function save(){const pending=fields(),baseline=JSON.stringify(sheet.field
 async function perform(operation,extra={}){if(busy)return;busy=true;controls();try{if(dirty)await save();sheet=await api('get');received=performance.now();sheet=await api(operation,{...extra,version:sheet.version});if(operation==='complete_bobina'){delete drafts[extra.number];remember();}render();return sheet;}catch(e){$('#sheet-message').textContent=e.message;return null;}finally{busy=false;controls();}}
 function pauseDialog(){let dialog=$('#pause-dialog');if(!dialog){dialog=document.createElement('dialog');dialog.id='pause-dialog';dialog.innerHTML='<form method="dialog"><h2>Registrar paro</h2><label>Motivo<select name="reason" required><option value="baño">Baño</option><option value="comida">Comida</option><option value="falta_material">Falta de material</option><option value="falta_insumos">Falta de insumos</option><option value="otro">Otro</option></select></label><label>Detalle<textarea name="details" maxlength="500"></textarea></label><p>Los paros de máquina con impacto «Paro» se vinculan desde Incidencias.</p><div class="dialog-actions"><button value="cancel">Cancelar</button><button value="save" class="primary">Iniciar paro</button></div></form>';document.body.append(dialog);dialog.addEventListener('close',()=>{if(dialog.returnValue==='save')perform('pause',Object.fromEntries(new FormData(dialog.querySelector('form'))));});}dialog.showModal();}
 $('#save-sheet').onclick=async()=>{busy=true;controls();try{await save();render();$('#sheet-message').textContent='Datos guardados · '+formatTimestamp(sheet.updated_at);}catch(e){$('#sheet-message').textContent=e.message;}finally{busy=false;controls();}};
-$('#refresh-sheet').onclick=async()=>{if(dirty){$('#sheet-message').textContent='Guarda las observaciones antes de actualizar.';return;}try{if(queueMode){queue=await api('get');renderQueue();}else{sheet=await api('get');render();}}catch(e){$('#sheet-message').textContent=e.message;}};
+$('#refresh-sheet').onclick=async()=>{if(dirty){$('#sheet-message').textContent='Guarda las observaciones antes de actualizar.';return;}try{if(queueMode){queue=await loadOperatorView();renderQueue();}else{sheet=await api('get');render();}}catch(e){$('#sheet-message').textContent=e.message;}};
 $('#pdf-sheet').onclick=()=>{try{const url=URL.createObjectURL(new Blob([createPressSheetPDF({...sheet,fields:fields()})],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=sheet.source.folio+'-'+sheet.stage+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){$('#sheet-message').textContent=e.message;}};$('#print-sheet').onclick=()=>{printValues();window.print();};window.addEventListener('operator-logout',()=>{dirty=false;});window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-api('get').then(value=>{if(queueMode){queue=value;renderQueue();}else{sheet=value;render();}}).catch(e=>$('#sheet-message').textContent=e.message);
+loadOperatorView().then(value=>{if(queueMode){queue=value;renderQueue();}else{sheet=value;render();}}).catch(e=>$('#sheet-message').textContent=e.message);
 setInterval(()=>{if(!sheet)return;if(sheet.stage==='rewind'){const roll=sheet.rolls?.find(r=>!r.ended_at),clockEl=document.querySelector('#rewind-roll-clock');if(clockEl)clockEl.textContent=clock((roll?.elapsed_seconds||0)+(roll&&!sheet.rewind_paused?(performance.now()-received)/1000:0));return;}if(sheet.stage!=='production')return;for(const b of sheet.bobinas||[]){const el=document.querySelector('[data-bobina-clock="'+b.number+'"]');if(el)el.textContent=clock((b.elapsed_seconds||0)+(b.started_at&&!b.produced_at&&!sheet.paused?(performance.now()-received)/1000:0));}},1000);
-setInterval(async()=>{if(document.hidden||busy||dirty||document.querySelector('dialog[open]')||document.activeElement?.matches('input,textarea,select'))return;try{if(queueMode){queue=await api('get');renderQueue();}else if(sheet){sheet=await api('get');render();}}catch{}},15000);
+setInterval(async()=>{if(document.hidden||busy||dirty||document.querySelector('dialog[open]')||document.activeElement?.matches('input,textarea,select'))return;try{if(queueMode){queue=await loadOperatorView();renderQueue();}else if(sheet){sheet=await api('get');render();}}catch{}},15000);
 
 window.addEventListener('hashchange',()=>location.reload());
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
