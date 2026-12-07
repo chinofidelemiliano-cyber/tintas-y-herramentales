@@ -72,7 +72,7 @@ function regrindPDF(services){
    rows:data.map(item=>item.back),summary:signatures}]
  }));
 }
-export function mountPlantControls(root,{request,saveInkPrice,recipeSource,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
+export function mountPlantControls(root,{request,supplierPlanning,recipeSource,aniloxCleaning,recordResharpen,recipeSupplies,show,toast,view,mayEdit,inkLots,products=[],creases=[],order=null}){
  const api=(operation,payload={})=>request({operation,...payload});
  let alertOnly=false;
  const fail=error=>toast(error.message);
@@ -81,17 +81,24 @@ export function mountPlantControls(root,{request,saveInkPrice,recipeSource,anilo
 
  async function stock(){
   loading();
-  const {inks,days}=await api('ink_list');
+  const [{inks,days},{levels}]=await Promise.all([api('ink_list'),supplierPlanning({operation:'list'})]);
   if(!mounted())return;
-  const recommendations=inkRecommendations(inks,days);
+  const byId=new Map(levels.map(level=>[level.product_id,level]));
+  const recommendations=inkRecommendations(inks.map(ink=>({...ink,consumed:byId.get(ink.id)?.consumed??ink.consumed})),days).map(ink=>{
+   const level=byId.get(ink.id);
+   return level?{...ink,...level,alert:level.minimum>0&&level.available_grams<=level.minimum}:ink;
+  });
+  const suppliers=[...new Map(products.filter(p=>p.category==='tinta'&&p.provider&&byId.has(p.id)).map(p=>[p.provider.trim().toLowerCase(),p.provider])).entries()];
+  const providerDays=new Map(products.filter(p=>p.provider&&byId.has(p.id)).map(p=>[p.provider.trim().toLowerCase(),byId.get(p.id).supplier_days]));
+
   const alerts=recommendations.filter(ink=>ink.alert&&!ink.ordered_at);
-  root.innerHTML=`<div class="panel-heading"><h2>Clasificación y stock de tintas</h2><p>Consumo de órdenes confirmadas y mezclas Pantone de ${days} días. Mínimo: demanda durante entrega y seguridad. Máximo: cobertura hasta la siguiente revisión. Niveles redondeados hacia arriba a kg enteros.</p></div>
-   <div class="toolbar">${button(alertOnly?'Ver todas':'Por pedir ('+alerts.length+')','filter')}${button('Estimar consumo por NP','forecast')}${mayEdit&&alerts.length?button('Redactar correo de insumos','email_all'):''}</div>
+  root.innerHTML=`<div class="panel-heading"><h2>Clasificación y stock de tintas</h2><p>Consumo de órdenes confirmadas y mezclas Pantone de ${days} días. El mínimo cubre el mayor de la demanda durante la entrega o el día de mayor consumo, más seguridad. El máximo añade la demanda hasta la revisión. Los niveles se redondean hacia arriba a kg enteros.</p></div>
+   <div class="toolbar">${button(alertOnly?'Ver todas':'Por pedir ('+alerts.length+')','filter')}${button('Calcular consumo por producto / NP','forecast')+(mayEdit?button('Entrega por proveedor','supplier'):'')}${mayEdit&&alerts.length?button('Redactar correo de insumos','email_all'):''}</div>
    ${alerts.length?`<p class="notice">${alerts.length} tintas llegaron o se acercan al mínimo. El aviso sigue visible hasta marcar el pedido.</p>`:''}
-   ${table(['TINTA','CLASE','CONSUMO','EXISTENCIA','MÍNIMO','INTERMEDIO','MÁXIMO','COMPRA','ACCIONES'],
-    (alertOnly?alerts:recommendations).map(i=>row([i.code+' · '+i.name,(i.category||i.suggestion)+(i.category?'':' sugerida'),kg(i.consumed),kg(i.on_hand),
-     i.consumed?kg(i.minimum):'Sin historial',i.consumed?kg(i.middle):'—',i.consumed?kg(i.maximum):'—',i.ordered_at?'Pedido registrado':i.alert?'Por pedir':'—'],
-     button('Historial','history',i.id)+(mayEdit?button('Ajustar','settings',i.id)+button('Parámetros y estabilización','measure',i.id)+(saveInkPrice?button('Precio MXN / USD','price',i.id):'')+button('Redactar correo','email',i.id)+(i.alert||i.ordered_at?button(i.ordered_at?'Reactivar aviso':'Ya pedí','ordered',i.id):''):''))))}`;
+   ${table(['TINTA','CLASE','CONSUMO','EXISTENCIA','DISPONIBLE','ENTREGA','SEGURIDAD','MÍNIMO','INTERMEDIO','MÁXIMO','COMPRA','ACCIONES'],
+    (alertOnly?alerts:recommendations).map(i=>row([i.code+' · '+i.name,(i.category||i.suggestion)+(i.category?'':' sugerida'),kg(i.consumed),kg(i.on_hand),kg(i.available_grams),i.lead_days+' días'+(i.lead_override?' · Tinta':i.supplier_days?' · Proveedor':' · Base'),kg(i.safety_grams),
+     i.minimum?kg(i.minimum):'Sin historial',i.middle?kg(i.middle):'—',i.maximum?kg(i.maximum):'—',i.ordered_at?'Pedido registrado':i.alert?'Por pedir':'—'],
+     button('Historial','history',i.id)+(mayEdit?button('Configurar stock','settings',i.id)+button('Parámetros y estabilización','measure',i.id)+button('Redactar correo','email',i.id)+(i.alert||i.ordered_at?button(i.ordered_at?'Reactivar aviso':'Ya pedí','ordered',i.id):''):''))))}`;
   root.onclick=event=>{
    const control=event.target.closest('[data-plant-action]');
    if(!control)return;
@@ -105,22 +112,23 @@ export function mountPlantControls(root,{request,saveInkPrice,recipeSource,anilo
    if(action==='ordered')show(i.ordered_at?'Reactivar aviso':'Marcar tinta pedida',esc(i.name),'<p>Confirma el estado de compra de esta tinta.</p>','Confirmar',async()=>{
     await api('ink_ordered',{id:i.id,ordered:!i.ordered_at});await stock();
    });
+   if(action==='supplier'){
+    show('Entrega por proveedor','Define los días que normalmente tarda en entregar.', '<div class="form-grid">'+
+     select('Proveedor','provider',[['','Selecciona un proveedor'],...suppliers.map(([,label])=>[label,label])],'','required')+
+     field('Días de entrega','lead_days','','number','required min="1" max="365" step="1"')+'</div>',
+     'Guardar',async form=>{await supplierPlanning({operation:'provider',...Object.fromEntries(form)});await stock();});
+    const form=document.querySelector('#modal form');
+    form.elements.provider.onchange=()=>{form.elements.lead_days.value=providerDays.get(form.elements.provider.value.trim().toLowerCase())??'';};
+   }
    if(action==='settings')show('Ajustar clasificación y stock',esc(i.name),`<div class="form-grid">${select('Clase','category',[['','Automática'],['A','A · Mayor consumo'],['B','B · Consumo regular'],['C','C · Poco consumo']],i.category)}
     ${select('Indispensable','indispensable',[['false','No'],['true','Sí']],String(i.indispensable))}
-    ${field('Entrega (días)','lead_days',i.lead_days,'number','required min="1" max="365"')}
+    ${field('Entrega especial de esta tinta (días)','lead_days',i.lead_override??'','number','min="1" max="365" placeholder="Usar proveedor"')}
     ${field('Revisión (días)','review_days',i.review_days,'number','required min="1" max="365"')}
-    ${field('Seguridad (días)','safety_days',i.safety_days,'number','required min="0" max="365"')}</div>`,'Guardar',async form=>{
-    await api('ink_settings',{id:i.id,...Object.fromEntries(form)});await stock();
+    ${field('Seguridad automática (días)','safety_days',i.safety_days,'number','required min="0" max="365"')}
+    ${field('Stock de seguridad fijo (kg)','safety_kg',i.safety_stock_grams==null?'':i.safety_stock_grams/1000,'number','min="0" max="1000000" step="0.001" placeholder="Usar seguridad automática"')}</div>
+    <p class="form-hint">La entrega especial sustituye al plazo del proveedor. El stock fijo sustituye la seguridad en días.</p>`,'Guardar',async form=>{
+    await supplierPlanning({operation:'ink',id:i.id,...Object.fromEntries(form)});await stock();
    });
-   if(action==='price'){
-    const product=products.find(p=>p.id===i.id);
-    show('Precio por kilo',esc(i.name),'<div class="form-grid">'+
-     select('Moneda','currency',[['MXN','Pesos mexicanos'],['USD','Dólares estadounidenses']],product?.price_usd_kg!=null?'USD':'MXN')+
-     field('Precio por kg','price',product?.price_usd_kg??product?.cost_kg??'','number','required min="0.000001" step="any"')+'</div>',
-     'Guardar',async form=>{
-      await saveInkPrice({id:i.id,...Object.fromEntries(form)});toast('Precio guardado.');
-     });
-   }
    if(action==='measure')show('Parámetros y estabilización',esc(i.name),`<div class="form-grid">${select('Lote','lot_id',[['','Sin lote'],...inkLots.filter(l=>l.product_id===i.id).map(l=>[l.id,l.lot])])}
     ${field('Viscosidad','viscosity','','number','min="0.001" step="any"')}
     ${field('Unidad de viscosidad','viscosity_unit','','text','maxlength="30" placeholder="p. ej. s · Copa Zahn 2"')}
@@ -190,10 +198,10 @@ export function mountPlantControls(root,{request,saveInkPrice,recipeSource,anilo
    if(!form.reportValidity())return;
    try{
     const {estimates}=await api('forecast',Object.fromEntries(new FormData(form)));
-    result.innerHTML=estimates.length?table(['TINTA','CORRIDAS','NECESIDAD','DISPONIBLE','POR PEDIR'],estimates.map(item=>{
+    result.innerHTML=estimates.length?table(['TINTA','CORRIDAS','g / 1,000 m','NECESIDAD','DISPONIBLE','POR PEDIR'],estimates.map(item=>{
      const available=item.available_grams;
      const shortage=Math.max(0,item.estimated_grams-Number(available));
-     return row([item.name,item.orders,kg(item.estimated_grams),available==null?'Sin datos':kg(available),available==null?'—':shortage?kg(shortage):'Suficiente']);
+     return row([item.name,item.orders,item.historical_meters>0?n(1000*item.historical_grams/item.historical_meters):'—',kg(item.estimated_grams),available==null?'Sin datos':kg(available),available==null?'—':shortage?kg(shortage):'Suficiente']);
     })):'<p class="notice">No hay corridas confirmadas con metros para ese NP.</p>';
    }catch(error){result.textContent=error.message;}
   };
