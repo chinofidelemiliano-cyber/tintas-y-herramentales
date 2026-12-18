@@ -74,14 +74,14 @@ export function unionDuration(segments){
  return total+end-start;
 }
 
-export async function mountEngineeringWorkspace(root,{request,toast,orders=[]}){
+export async function mountEngineeringWorkspace(root,{request,toast,orders=[],views=[]}){
  root.textContent='Cargando planeación…';
  let storage;
  try{storage=await openEngineeringStorage({area:'operations',request,defaults:{plans:[],timers:[],standards:[],forms:[],people:[],calibrations:[]}});}
  catch(error){root.textContent=error.message;return;}
  if(!root.isConnected)return;
  let state=storage.document;
- let pane='Planeación';
+ let pane='Inicio';
  const save=async(field,value)=>{await storage.save({[field]:value});state=storage.document;};
  let orderBy='FIFO';
  const current=()=>Number(root.querySelector('[data-edit-id]')?.dataset.editId??-1);
@@ -307,10 +307,24 @@ export async function mountEngineeringWorkspace(root,{request,toast,orders=[]}){
  const peopleFields=()=>input('employee','Empleado','text','','required')+input('role','Puesto')+input('shift','Turno')+
   ['Responsabilidades','Actividades diarias','Actividades semanales','Metas','Estándares de tiempo','Indicadores','Competencias','Capacitación','Expectativas','Compromisos','Incidencias','Acciones de mejora','Evaluación periódica','Problemas del proceso, recursos o capacitación','Observaciones de desempeño individual'].map((label,index)=>textarea('field'+index,label)).join('');
  function render(){
-  root.innerHTML='<div class="page-heading"><h1>Control de Producción y Planeación Industrial</h1></div><div class="tabs">'+
-   ['Planeación','Cronómetros','Estándares por NP','Indicadores','Calibraciones','Diagnóstico Comco','Gráficas de calidad','Metodologías','Análisis de mejora','Planes de personal'].map(name=>'<button type="button" class="tab '+(name===pane?'active':'')+'" data-pane="'+name+'">'+name+'</button>').join('')+
-   '</div><p class="notice">'+(request?'Los registros se guardan en tu cuenta.':'Los registros se guardan en este navegador.')+'</p><section class="panel engineering-editor" data-work-pane></section>';
+  const tab=name=>'<button type="button" class="tab '+(name===pane?'active':'')+'" data-pane="'+name+'" aria-pressed="'+(name===pane)+'">'+name+'</button>';
+  const advanced=['Estándares por NP','Calibraciones','Diagnóstico Comco','Gráficas de calidad','Metodologías','Análisis de mejora','Planes de personal'];
+  root.innerHTML='<div class="page-heading"><h1>Jefe de piso</h1></div><div class="actions">'+
+   ['Inicio','Planeación','Cronómetros','Indicadores'].map(tab).join('')+
+   '</div><details '+(advanced.includes(pane)?'open':'')+'><summary>Herramientas avanzadas</summary><div class="actions">'+advanced.map(tab).join('')+
+   '</div></details><section class="panel engineering-editor" data-work-pane></section>';
   const body=root.querySelector('[data-work-pane]');
+  if(pane==='Inicio'){
+   const actions=[
+    ['preparacion','Preprensa','Revisa qué órdenes están pendientes de preparar.','Abrir preparación'],
+    ['hojas','Producción','Consulta las órdenes listas para prensa y el avance de cada bobina.','Abrir órdenes para prensistas'],
+    ['hojas','Rebobinado','Revisa las bobinas terminadas y listas para rebobinar.','Abrir rebobinado']
+   ].filter(([view])=>views.includes(view));
+   body.innerHTML='<h2>Trabajo del día</h2><div class="floor-actions">'+actions.map(([view,title,description,label])=>
+    '<section><h3>'+title+'</h3><p>'+description+'</p><a class="btn" href="#'+view+'" '+(title==='Rebobinado'?'data-rewind-shortcut':'')+'>'+label+'</a></section>').join('')+
+    '<section><h3>Programar una orden</h3><p>Calcula a qué hora termina y si llegas a la entrega.</p><button class="btn primary" data-pane="Planeación">Programar orden</button></section></div>';
+   body.querySelector('[data-rewind-shortcut]')?.addEventListener('click',()=>sessionStorage.setItem('press-sheet-stage','rewind'));
+  }
   if(pane==='Planeación')body.innerHTML=entryForm('Programar orden',planFields(),'Guardar en calendario')+schedule();
   if(pane==='Cronómetros')body.innerHTML=timers();
   if(pane==='Estándares por NP')body.innerHTML=standards();

@@ -9,3 +9,27 @@ test('bobina planning preserves the exact remainder and enables independent stag
  const source=pressSheetSnapshot(order),prod=pressSheetLayout({source,fields:{},stage:'production'}),rewind=pressSheetLayout({source,fields:{},stage:'rewind'});assert.ok(!prod.some(s=>s.heading.includes('REBOBINADO')));assert.ok(!rewind.some(s=>s.heading.includes('TIEMPOS DE PRENSA')));assert.ok(rewind.flatMap(s=>s.rows.flat()).filter(c=>c.key).every(c=>stageFields('rewind').includes(c.key)));
  const pdf=stage=>Buffer.from(createPressSheetPDF({source,stage,fields:{},bobinas:rows})).toString('latin1');assert.ok(!pdf('production').includes('Etiquetas por rollo'));assert.ok(pdf('rewind').includes('Etiquetas por rollo'));assert.ok(pdf('production').includes('200'));assert.equal(pressSheetLayout({source,stage:'production',fields:{},bobinas:rows})[1].rows.length,3);
 });
+
+test('complete production order prints three stages with the same folio and live bobina status', async () => {
+ const {productionOrderLayout} = await import('../public/press-sheet-model.js');
+ const {createProductionOrderPDF} = await import('../public/press-sheet-pdf.js');
+ const sheet = {
+  source: pressSheetSnapshot(order),
+  fields: {labels_per_roll: '250'},
+  bobinas: [
+   {number: 1, planned_meters: 1500, actual_meters: 1495, produced_at: '2026-11-06T15:00:00Z'},
+   {number: 2, planned_meters: 1500}
+  ]
+ };
+ const stages = productionOrderLayout(sheet);
+ assert.deepEqual(stages.map(stage => stage.name), ['Preprensa','Producción','Rebobinado']);
+ const stageValues = index => stages[index].sections.flatMap(section => section.rows.flat().map(cell => cell.value));
+ assert.ok(stageValues(0).includes('SJ009-1'));
+ assert.ok(stageValues(1).includes('1495'));
+ assert.ok(stageValues(2).includes('Lista para rebobinar'));
+ assert.ok(stageValues(2).includes('Espera producción'));
+ assert.ok(stageValues(2).includes('250'));
+ const pdf = Buffer.from(createProductionOrderPDF(sheet)).toString('latin1');
+ assert.match(pdf, /\/Count 3\b/);
+ assert.ok(pdf.match(/OP-TEST-SHEET/g).length >= 3);
+});

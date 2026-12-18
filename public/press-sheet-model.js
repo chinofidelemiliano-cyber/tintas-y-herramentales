@@ -26,3 +26,37 @@ export const rewindFields=Object.freeze(pressSheetFields.slice(pressSheetFields.
 export function stageFields(stage){return stage==='rewind'?rewindFields:pressSheetFields.filter(k=>!rewindFields.includes(k));}
 export function plannedBobinas(meters,size=1500){const n=Number(meters);size=Number(size);if(!Number.isFinite(size)||size<=0)throw Error('Metros por bobina no válidos.');if(!Number.isFinite(n)||n<=0)return [];const count=decimalCeilRatio(n,size);if(count>10000)throw Error('El metraje supera las 10,000 bobinas por orden.');return Array.from({length:count},(_,i)=>({number:i+1,planned_meters:i===count-1?decimalDifference(n,decimalMultiply(size,i)):size,produced_at:null,rewound_at:null}));}
 export function completeBobina(bobinas,stage,number,now){const index=Number(number)-1;if(!Number.isInteger(index)||!bobinas[index])throw Error('Bobina no válida.');const row=bobinas[index],field=stage==='rewind'?'rewound_at':'produced_at';if(row[field])return bobinas;if(stage==='rewind'&&!row.produced_at)throw Error('Primero termina la producción de esta bobina.');if(stage==='production'&&index>0&&!bobinas[index-1].produced_at)throw Error('Termina primero la bobina anterior.');return bobinas.map((r,i)=>i===index?{...r,[field]:now}:r);}
+
+export const productionOrderStages = ['Preprensa', 'Producción', 'Rebobinado'];
+
+export function productionOrderLayout(sheet) {
+ const source = sheet.source || {};
+ const bobinas = sheet.bobinas || [];
+ const [order, material, assigned, tools, times, rewind, packing, results, signatures] = pressSheetLayout({...sheet, stage: null});
+ const cell = (label, value) => ({label, value: String(value ?? ''), span: 1});
+ const progress = (stage, rows) => ({
+  heading: stage,
+  rows: rows.length ? rows : [[cell('Registro', 'Sin bobinas registradas')]]
+ });
+ return [
+  {name: productionOrderStages[0], sections: [
+   {heading: 'PREPRENSA · Preparación de la orden', rows: [
+    [cell('Responsable', source.prepared_by), cell('Fecha de captura', source.date),
+     cell('Preparación terminada', source.ended_at ? formatTimestamp(source.ended_at, source.time_settings) : '')],
+    [cell('Colores', (source.colors || []).map(ink => ink.name).filter(Boolean).join(' · '))]
+   ]}, order, material, assigned, tools
+  ]},
+  {name: productionOrderStages[1], sections: [
+   progress('PRODUCCIÓN · Avance por bobina', bobinas.map(bobina => [
+    cell('Bobina', bobina.number), cell('Metros programados', bobina.planned_meters),
+    cell('Metros corridos', bobina.actual_meters),
+    cell('Estado', bobina.produced_at ? 'Producida' : bobina.started_at ? 'En producción' : 'Pendiente')
+   ])), times, results
+  ]},
+  {name: productionOrderStages[2], sections: [
+   progress('REBOBINADO · Avance por bobina', bobinas.map(bobina => [
+    cell('Bobina', bobina.number), cell('Estado', bobina.rewound_at ? 'Rebobinada' : bobina.produced_at ? 'Lista para rebobinar' : 'Espera producción')
+   ])), rewind, packing, signatures
+  ]}
+ ];
+}
